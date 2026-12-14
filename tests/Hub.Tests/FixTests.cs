@@ -115,3 +115,18 @@ public class AutoStartTests
     public void Commande_EntreGuillemets() =>
         Assert.Equal(@"""C:\Program Files\Hub\Hub.exe""", Hub.Interop.AutoStart.Command(@"C:\Program Files\Hub\Hub.exe"));
 }
+
+public class UninstallerTests
+{
+    [Fact]
+    public void Commande_AttendLaFermeture_PuisEfface()
+    {
+        var cmd = Hub.Interop.Uninstaller.CleanupCommand(@"C:\Mes Programmes\Hub.exe", @"C:\Users\x\AppData\Roaming\Hub")!;
+        Assert.StartsWith("/c ping -n 3 127.0.0.1 >nul & ", cmd); // laisse le hub se fermer avant d'effacer
+        Assert.Contains(@"del /f /q ""C:\Mes Programmes\Hub.exe""", cmd);
+        Assert.Contains(@"rmdir /s /q ""C:\Users\x\AppData\Roaming\Hub""", cmd);
+    }
+
+    [Fact]
+    public void RienAEffacer_PasDeCommande() => Assert.Null(Hub.Interop.Uninstaller.CleanupCommand(null, null));
+}

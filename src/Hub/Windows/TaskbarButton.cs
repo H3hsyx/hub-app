@@ -59,7 +59,6 @@ public sealed class TaskbarButton : Window
             _keepAlive.Start();
             Reposition();
         };
-        _hub.TaskbarButtonRect = () => IsVisible ? Native.WindowRectPx(this) : null;
         _keepAlive.Tick += (_, _) => KeepAlive();
 
         SourceInitialized += (_, _) =>

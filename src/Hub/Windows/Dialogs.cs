@@ -384,6 +384,9 @@ public sealed class HubSettingsDialog : DarkDialog
 {
     /// <summary>« Quitter Hub » clique : l'application doit se fermer.</summary>
     public bool QuitRequested { get; private set; }
+    /// <summary>Desinstallation confirmee (et si les reglages doivent etre effaces aussi).</summary>
+    public bool UninstallRequested { get; private set; }
+    public bool DeleteSettingsOnUninstall { get; private set; }
 
     public HubSettingsDialog(Window owner, HubSettings settings) : base("Réglages du hub", owner)
     {
@@ -423,7 +426,19 @@ public sealed class HubSettingsDialog : DarkDialog
         left.Children.Add(showButton);
         var quit = new Button { Content = "Quitter Hub", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 16, 0, 0), Padding = new Thickness(12, 4, 12, 4) };
         quit.Click += (_, _) => { QuitRequested = true; DialogResult = false; };
-        left.Children.Add(quit);
+        var uninstall = new Button { Content = "Désinstaller Hub…", Margin = new Thickness(8, 16, 0, 0), Padding = new Thickness(12, 4, 12, 4) };
+        uninstall.Click += (_, _) =>
+        {
+            var confirm = new UninstallDialog(this);
+            if (confirm.ShowDialog() != true) return;
+            UninstallRequested = true;
+            DeleteSettingsOnUninstall = confirm.DeleteSettings;
+            DialogResult = false;
+        };
+        var leave = new StackPanel { Orientation = Orientation.Horizontal };
+        leave.Children.Add(quit);
+        leave.Children.Add(uninstall);
+        left.Children.Add(leave);
         var autostart = new CheckBox { Content = "Démarrer avec Windows", IsChecked = Hub.Interop.AutoStart.IsEnabled(), Margin = new Thickness(0, 8, 0, 0) };
         left.Children.Add(autostart);
         var updates = new CheckBox { Content = $"Proposer les mises à jour (version {Hub.Interop.Updater.Current.ToString(3)})", IsChecked = settings.AutoUpdate, Margin = new Thickness(0, 8, 0, 0) };
@@ -536,4 +551,72 @@ public sealed class TemplatesDialog : DarkDialog
             Cursor = System.Windows.Input.Cursors.Hand, Child = stack, ToolTip = "Essayer ce modèle",
         };
     }
+}
+
+/// <summary>Confirmation de la desinstallation : ce qui sera retire, et au choix les reglages.</summary>
+public sealed class UninstallDialog : DarkDialog
+{
+    private readonly CheckBox _settings = new() { Content = "Effacer aussi mes réglages et ma disposition", IsChecked = true, Margin = new Thickness(0, 12, 0, 0) };
+
+    public UninstallDialog(Window owner) : base("Désinstaller Hub", owner)
+    {
+        Body.Children.Add(new TextBlock
+        {
+            Width = 360, TextWrapping = TextWrapping.Wrap,
+            Text = "Hub va être retiré de ce PC : il ne démarrera plus avec Windows, ses raccourcis et son identifiant de notifications sont effacés" +
+                   (Hub.Interop.Uninstaller.DeletesExe ? ", et le fichier Hub.exe est supprimé." : ".") + " Le hub se fermera.",
+        });
+        Body.Children.Add(_settings);
+        var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
+        var cancel = new Button { Content = "Annuler", IsCancel = true, Margin = new Thickness(0, 0, 8, 0) };
+        var ok = new Button { Content = "Désinstaller", Style = (Style?)Application.Current?.TryFindResource("Hub.PrimaryButton") };
+        ok.Click += (_, _) => DialogResult = true;
+        row.Children.Add(cancel);
+        row.Children.Add(ok);
+        Body.Children.Add(row);
+    }
+
+    public bool DeleteSettings => _settings.IsChecked == true;
+}
+
+/// <summary>Petite fenetre « nouvelle version : mettre a jour ? » ouverte sur le hub ; installe sur « Mettre a jour ».</summary>
+public sealed class UpdateDialog : DarkDialog
+{
+    private readonly TextBlock _status = new() { Width = 340, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0), Visibility = Visibility.Collapsed };
+
+    public UpdateDialog(Window owner, UpdateInfo info, Version current) : base("Mise à jour disponible", owner)
+    {
+        Body.Children.Add(new TextBlock
+        {
+            Width = 340, TextWrapping = TextWrapping.Wrap, FontSize = 14,
+            Text = $"Hub {info.Version.ToString(3)} est disponible (tu as la {current.ToString(3)}). Mettre à jour maintenant ?",
+        });
+        if (info.Notes.Length > 0)
+            Body.Children.Add(new TextBlock
+            {
+                Width = 340, TextWrapping = TextWrapping.Wrap, Opacity = 0.7, Margin = new Thickness(0, 8, 0, 0),
+                Text = info.Notes.Length > 400 ? info.Notes[..400] + "…" : info.Notes,
+            });
+        Body.Children.Add(_status);
+        var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
+        var later = new Button { Content = "Non, plus tard", IsCancel = true, Margin = new Thickness(0, 0, 8, 0) };
+        var yes = new Button { Content = "Oui, mettre à jour", IsDefault = true, Style = (Style?)Application.Current?.TryFindResource("Hub.PrimaryButton") };
+        yes.Click += async (_, _) =>
+        {
+            yes.IsEnabled = later.IsEnabled = false;
+            _status.Text = "Téléchargement de la nouvelle version…";
+            _status.Visibility = Visibility.Visible;
+            var (ok, error) = await Hub.Interop.Updater.InstallAsync(info);
+            if (ok) { Installed = true; DialogResult = true; return; }
+            _status.Text = error;
+            later.IsEnabled = true;
+            later.Content = "Fermer";
+        };
+        row.Children.Add(later);
+        row.Children.Add(yes);
+        Body.Children.Add(row);
+    }
+
+    /// <summary>Le nouveau hub a ete installe et lance : l'application doit quitter.</summary>
+    public bool Installed { get; private set; }
 }

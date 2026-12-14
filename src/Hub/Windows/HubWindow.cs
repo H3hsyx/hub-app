@@ -24,7 +24,6 @@ public sealed class HubWindow : Window
     private readonly BlurEffect _blur = new() { RenderingBias = RenderingBias.Performance };
     private readonly Rectangle _dim = new() { Fill = Brushes.Black };
     private readonly Canvas _canvas = new() { Background = Brushes.Transparent };
-    private readonly Button _close;
     private readonly List<WidgetHost> _hosts = new();
     private readonly Grid _stage = new();
     // mode edition : lignes guides du magnetisme, barre d'outils, historique annuler / retablir
@@ -73,12 +72,6 @@ public sealed class HubWindow : Window
         BuildEditBar();
         _stage.Children.Add(_editBar);
 
-        // le hub recouvre la barre : on redessine un bouton de fermeture a l'endroit du bouton du hub
-        _close = RoundButton("close", "Fermer le hub", CloseHub);
-        _close.HorizontalAlignment = HorizontalAlignment.Left;
-        _close.VerticalAlignment = VerticalAlignment.Top;
-        _close.Visibility = Visibility.Collapsed;
-        _stage.Children.Add(_close);
         Content = root;
         // Laisse WPF appliquer le nouveau DPI avant de remettre la fenetre aux dimensions physiques de l'ecran.
         DpiChanged += (_, _) => Dispatcher.BeginInvoke(() =>
@@ -86,7 +79,6 @@ public sealed class HubWindow : Window
             if (!IsVisible) return;
             Native.SetWindowRectPx(this, _monitor);
             RefreshGlassBackdrop(IsOpen);
-            PlaceCloseButton();
         }, DispatcherPriority.Loaded);
 
         _canvas.MouseLeftButtonDown += (_, e) => { if (e.OriginalSource == _canvas) CloseHub(); };
@@ -166,7 +158,6 @@ public sealed class HubWindow : Window
         ShowActivated = true;
         if (!IsVisible) ShowOnMonitor();
         RefreshGlassBackdrop(true);
-        PlaceCloseButton();
         Activate();
         Focus();
         foreach (var h in _hosts) { try { h.Widget.Resume(); } catch (Exception) { } }
@@ -207,17 +198,6 @@ public sealed class HubWindow : Window
     }
 
     public void Toggle() { if (IsOpen) CloseHub(); else Open(); }
-
-    /// <summary>Rectangle du carre bleu en pixels physiques (fourni par le bouton de la barre).</summary>
-    public Func<Rect?>? TaskbarButtonRect { get; set; }
-
-    // ✕ redessine a l'endroit du carre bleu, si celui-ci est sur l'ecran ou s'ouvre le hub
-    private void PlaceCloseButton()
-    {
-        var r = TaskbarButtonRect?.Invoke() is { } px ? ScreenMath.ToLogical(px, _monitor, VisualTreeHelper.GetDpi(this)) : null;
-        _close.Visibility = r == null ? Visibility.Collapsed : Visibility.Visible;
-        if (r is { } l) _close.Margin = new Thickness(l.X + (l.Width - _close.Width) / 2, l.Y + (l.Height - _close.Height) / 2, 0, 0);
-    }
 
     public void Quit() { _quitting = true; Close(); }
 
@@ -507,6 +487,13 @@ public sealed class HubWindow : Window
         var dialog = new HubSettingsDialog(this, _layout.Settings);
         var saved = dialog.ShowDialog() == true;
         if (dialog.QuitRequested) { Quit(); Application.Current.Shutdown(); return; }
+        if (dialog.UninstallRequested)
+        {
+            Hub.Interop.Uninstaller.Run(dialog.DeleteSettingsOnUninstall);
+            Quit();
+            Application.Current.Shutdown();
+            return;
+        }
         if (!saved) return;
         ApplySettings();
         Save();

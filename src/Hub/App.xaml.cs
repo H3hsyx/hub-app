@@ -76,35 +76,39 @@ public partial class App : Application
     }
 
     /// <summary>
-    /// Une minute apres le demarrage puis une fois par jour : si une nouvelle version existe, on propose de l'installer.
-    /// La question attend que le hub soit ferme (pas de fenetre par-dessus ce qu'on fait dans le hub).
+    /// Verification discrete (15 s apres le demarrage puis une fois par jour). Si une nouvelle version existe,
+    /// une petite fenetre « Mettre a jour ? Oui / Non » s'ouvre quand on ouvre le hub.
+    /// « Plus tard » : la question revient a une ouverture du lendemain.
     /// </summary>
     private void StartUpdateChecks(HubWindow hub)
     {
-        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
-        var busy = false;
+        UpdateInfo? pending = null;
+        var nextAsk = DateTime.MinValue;
+        var asking = false;
+        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
         timer.Tick += async (_, _) =>
         {
-            if (busy || !hub.Settings.AutoUpdate) { timer.Interval = TimeSpan.FromHours(24); return; }
-            if (hub.IsOpen) { timer.Interval = TimeSpan.FromMinutes(10); return; }
-            busy = true;
             timer.Interval = TimeSpan.FromHours(24);
-            try
-            {
-                if (await Updater.CheckAsync() is not { } info) return;
-                var notes = info.Notes.Length > 600 ? info.Notes[..600] + "…" : info.Notes;
-                var answer = MessageBox.Show(
-                    $"Une nouvelle version de Hub est disponible : {info.Version.ToString(3)} (tu as la {Updater.Current.ToString(3)}).\n\n" +
-                    (notes.Length > 0 ? "Nouveautés :\n" + notes + "\n\n" : "") + "Mettre à jour maintenant ? Le hub redémarrera tout seul.",
-                    "Mise à jour de Hub", MessageBoxButton.YesNo, MessageBoxImage.Information);
-                if (answer != MessageBoxResult.Yes) return; // redemande demain
-                var (ok, error) = await Updater.InstallAsync(info);
-                if (ok) { Shutdown(); return; } // le nouveau hub prend le relais
-                MessageBox.Show(error, "Mise à jour de Hub", MessageBoxButton.OK, MessageBoxImage.Warning);
-            }
-            finally { busy = false; }
+            if (hub.Settings.AutoUpdate) pending = await Updater.CheckAsync() ?? pending;
         };
         timer.Start();
+
+        hub.OpenedChanged += () =>
+        {
+            if (!hub.IsOpen || pending is not { } info || asking || DateTime.Now < nextAsk || !hub.Settings.AutoUpdate) return;
+            asking = true;
+            // apres l'animation d'ouverture : la fenetre arrive sur le hub deja affiche
+            Dispatcher.BeginInvoke(() =>
+            {
+                try
+                {
+                    var dialog = new UpdateDialog(hub, info, Updater.Current);
+                    if (dialog.ShowDialog() == true && dialog.Installed) { hub.Quit(); Shutdown(); return; } // le nouveau hub prend le relais
+                    nextAsk = DateTime.Now.AddHours(20);
+                }
+                finally { asking = false; }
+            }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        };
     }
 
     private static void LogError(Exception ex)
