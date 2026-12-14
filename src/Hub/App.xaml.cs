@@ -51,7 +51,10 @@ public partial class App : Application
                 Native.TrimWorkingSet();
             }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
         };
-        new TaskbarButton(hub).Show();
+        var button = new TaskbarButton(hub);
+        // fenetre creee meme cachee : c'est elle qui recoit le raccourci Win+Alt+H
+        new System.Windows.Interop.WindowInteropHelper(button).EnsureHandle();
+        if (hub.Settings.ShowTaskbarButton) button.Show();
         if (!hub.Settings.FirstRunDone)
         {
             // version en un seul .exe : pas d'installeur, c'est le premier lancement qui l'inscrit au demarrage
@@ -60,8 +63,8 @@ public partial class App : Application
             hub.SaveSettings();
             Dispatcher.BeginInvoke(() => MessageBox.Show(
                 "Hub est lancé et démarrera avec Windows.\n\n" +
-                "Pour l'ouvrir : le carré bleu en bas à gauche de la barre des tâches, Win+Alt+H, " +
-                "ou maintiens le clic droit sur le bureau et glisse vite à gauche puis à droite.\n\n" +
+                "Pour l'ouvrir : Win+Alt+H, ou maintiens le clic droit sur le bureau et glisse vite à gauche puis à droite. " +
+                "(Un bouton dans la barre des tâches peut être ajouté dans les réglages.)\n\n" +
                 "Ensuite : + pour ajouter des widgets, clic droit sur un widget pour ses réglages. " +
                 "Le démarrage automatique se coupe dans les réglages du hub.",
                 "Bienvenue dans Hub", MessageBoxButton.OK, MessageBoxImage.Information), System.Windows.Threading.DispatcherPriority.ApplicationIdle);

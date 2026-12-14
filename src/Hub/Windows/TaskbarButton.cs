@@ -51,7 +51,14 @@ public sealed class TaskbarButton : Window
         ContextMenu = menu;
 
         MouseLeftButtonUp += (_, _) => _hub.Toggle();
-        _hub.SettingsChanged += () => { Reposition(); RegisterHotkey(); };
+        _hub.SettingsChanged += () =>
+        {
+            RegisterHotkey();
+            if (!_hub.Settings.ShowTaskbarButton) { _keepAlive.Stop(); Hide(); return; } // plus rien ne tourne pour le bouton
+            if (!IsVisible) Show();
+            _keepAlive.Start();
+            Reposition();
+        };
         _hub.TaskbarButtonRect = () => IsVisible ? Native.WindowRectPx(this) : null;
         _keepAlive.Tick += (_, _) => KeepAlive();
 
@@ -68,7 +75,7 @@ public sealed class TaskbarButton : Window
     // video, jeu sans bordure… : Windows cache la barre, on cache le bouton aussi
     private void KeepAlive()
     {
-        if (_hub.IsVisible) return;
+        if (_hub.IsVisible || !_hub.Settings.ShowTaskbarButton) return;
         var full = Native.ForegroundWindow() is { } fg && IsFullscreen(fg.rect, fg.monitor, fg.className);
         if (full) { if (IsVisible) Hide(); return; }
         if (!IsVisible) Show();

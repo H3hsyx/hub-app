@@ -55,6 +55,7 @@ public sealed class HubSettings
     public string OpenHotkey { get; set; } = "Win+Alt+H";
     public string GestureButton { get; set; } = "Right";
     public double ButtonOffsetX { get; set; } = 0;
+    public bool ShowTaskbarButton { get; set; }           // carre bleu sur la barre des taches (cache par defaut)
     // design system global du verre (voir GlassTheme)
     public string Quality { get; set; } = "Equilibre";
     public double GlassOpacity { get; set; } = 0.5;      // 0.5 = teinte d'origine

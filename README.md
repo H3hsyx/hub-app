@@ -13,7 +13,8 @@ Si Windows affiche « Windows a protégé votre ordinateur », clique sur **Info
 
 ## Utiliser
 
-- **Ouvrir :** le carré bleu en bas à gauche de la barre des tâches, **Win+Alt+H**, ou le clic droit maintenu sur le bureau en glissant vite à gauche puis à droite.
+- **Ouvrir :** **Win+Alt+H**, ou le clic droit maintenu sur le bureau en glissant vite à gauche puis à droite. Un bouton dans la barre des tâches peut être ajouté dans les réglages du hub.
+- **Quitter :** réglages du hub › « Quitter Hub ».
 - **Fermer :** Échap, un clic dans le vide, ou ✕.
 - **Widgets :** ＋ pour en ajouter, et un clic droit sur un widget pour ses réglages.
 - **Déplacer et redimensionner :** passe en mode édition (bouton flèches ou touche **E**).
@@ -26,7 +27,7 @@ Une fois par jour, le hub regarde s'il existe une nouvelle version. Si c'est le 
 ## Désinstaller
 
 1. Dans les réglages du hub, décoche « Démarrer avec Windows ».
-2. Ferme le hub : clic droit sur `Hub.exe` dans le Gestionnaire des tâches, puis « Fin de tâche ».
+2. Quitte le hub : réglages du hub › « Quitter Hub ».
 3. Supprime `Hub.exe`.
 4. Si tu veux aussi effacer tes réglages, supprime le dossier `%APPDATA%\Hub`.
 

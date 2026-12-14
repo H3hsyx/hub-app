@@ -504,7 +504,10 @@ public sealed class HubWindow : Window
 
     public void OpenHubSettings()
     {
-        if (new HubSettingsDialog(this, _layout.Settings).ShowDialog() != true) return;
+        var dialog = new HubSettingsDialog(this, _layout.Settings);
+        var saved = dialog.ShowDialog() == true;
+        if (dialog.QuitRequested) { Quit(); Application.Current.Shutdown(); return; }
+        if (!saved) return;
         ApplySettings();
         Save();
         SettingsChanged?.Invoke();

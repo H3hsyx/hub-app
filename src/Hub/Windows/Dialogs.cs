@@ -382,6 +382,9 @@ public sealed class WidgetSettingsDialog : DarkDialog
 /// <summary>Reglages du hub entier.</summary>
 public sealed class HubSettingsDialog : DarkDialog
 {
+    /// <summary>« Quitter Hub » clique : l'application doit se fermer.</summary>
+    public bool QuitRequested { get; private set; }
+
     public HubSettingsDialog(Window owner, HubSettings settings) : base("Réglages du hub", owner)
     {
         // deux colonnes : fond et commandes a gauche, matiere du verre a droite
@@ -402,7 +405,7 @@ public sealed class HubSettingsDialog : DarkDialog
 
         var blur = Add(left, "Intensité du flou", 0, 100, settings.BlurRadius);
         var dim = Add(left, "Assombrissement du fond", 0, 1, settings.Dim);
-        var offset = Add(left, "Décalage du bouton (barre des tâches)", -200, 400, settings.ButtonOffsetX);
+        var offset = Add(left, "Décalage du bouton (s'il est affiché)", -200, 400, settings.ButtonOffsetX);
         left.Children.Add(Label("Raccourci clavier (ex. Win+Alt+H)"));
         var hotkey = new TextBox { Text = settings.OpenHotkey, Width = 280, HorizontalAlignment = HorizontalAlignment.Left };
         left.Children.Add(hotkey);
@@ -416,6 +419,11 @@ public sealed class HubSettingsDialog : DarkDialog
         left.Children.Add(reduce);
         var snap = new CheckBox { Content = "Grille magnétique et guides (mode édition)", IsChecked = settings.Snap, Margin = new Thickness(0, 8, 0, 0) };
         left.Children.Add(snap);
+        var showButton = new CheckBox { Content = "Afficher le bouton dans la barre des tâches", IsChecked = settings.ShowTaskbarButton, Margin = new Thickness(0, 8, 0, 0) };
+        left.Children.Add(showButton);
+        var quit = new Button { Content = "Quitter Hub", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 16, 0, 0), Padding = new Thickness(12, 4, 12, 4) };
+        quit.Click += (_, _) => { QuitRequested = true; DialogResult = false; };
+        left.Children.Add(quit);
         var autostart = new CheckBox { Content = "Démarrer avec Windows", IsChecked = Hub.Interop.AutoStart.IsEnabled(), Margin = new Thickness(0, 8, 0, 0) };
         left.Children.Add(autostart);
         var updates = new CheckBox { Content = $"Proposer les mises à jour (version {Hub.Interop.Updater.Current.ToString(3)})", IsChecked = settings.AutoUpdate, Margin = new Thickness(0, 8, 0, 0) };
@@ -458,6 +466,7 @@ public sealed class HubSettingsDialog : DarkDialog
             settings.AdvancedGraphics = graphics.IsChecked == true;
             settings.ReduceMotion = reduce.IsChecked == true;
             settings.Snap = snap.IsChecked == true;
+            settings.ShowTaskbarButton = showButton.IsChecked == true;
             Hub.Interop.AutoStart.Set(autostart.IsChecked == true);
             settings.AutoUpdate = updates.IsChecked == true;
             settings.Quality = (string)((ComboBoxItem)quality.SelectedItem).Tag;
