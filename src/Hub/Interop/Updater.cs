@@ -28,20 +28,21 @@ public static class Updater
     private static string OldPath(string exe) => exe + ".old";
 
     /// <summary>Derniere version si elle est plus recente ; null sinon (ou hors ligne).</summary>
-    public static async Task<UpdateInfo?> CheckAsync()
+    public static async Task<UpdateInfo?> CheckAsync(Version? installed = null)
     {
         try
         {
             var info = UpdateInfo.Parse(await Http.GetStringAsync(UpdateInfo.LatestApi));
-            return info != null && UpdateInfo.IsNewer(Current, info.Version) ? info : null;
+            return info != null && UpdateInfo.IsNewer(installed ?? Current, info.Version) ? info : null;
         }
         catch (Exception) { return null; } // pas de reseau, GitHub indisponible : on reessaiera plus tard
     }
 
     /// <summary>Telecharge, verifie et installe ; true si le nouveau hub est lance (l'appelant doit alors quitter).</summary>
-    public static async Task<(bool ok, string? error)> InstallAsync(UpdateInfo info)
+    /// <param name="exePath">Fichier a remplacer (le hub en cours par defaut) ; <paramref name="launch"/> false : pas de relance (tests).</param>
+    public static async Task<(bool ok, string? error)> InstallAsync(UpdateInfo info, string? exePath = null, bool launch = true)
     {
-        var exe = ExePath;
+        var exe = exePath ?? ExePath;
         if (exe == null || !exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return (false, "Emplacement du hub introuvable.");
         byte[] bytes;
         string? expected;
@@ -62,7 +63,7 @@ public static class Updater
             File.Move(exe, old);           // le .exe en cours est renomme, il continue de tourner
             try { File.WriteAllBytes(exe, bytes); }
             catch (Exception) { File.Move(old, exe); throw; } // echec : on remet l'ancien, le hub reste intact
-            Process.Start(new ProcessStartInfo(exe, UpdatedArgument) { UseShellExecute = false })?.Dispose();
+            if (launch) Process.Start(new ProcessStartInfo(exe, UpdatedArgument) { UseShellExecute = false })?.Dispose();
             return (true, null);
         }
         catch (Exception) { return (false, "Impossible de remplacer le fichier du hub (dossier protégé ?). Rien n'a été changé."); }
