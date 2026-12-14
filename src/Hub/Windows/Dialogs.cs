@@ -439,6 +439,12 @@ public sealed class HubSettingsDialog : DarkDialog
         leave.Children.Add(quit);
         leave.Children.Add(uninstall);
         left.Children.Add(leave);
+        // numero de la version installee : pratique pour verifier qu'une mise a jour est bien passee
+        left.Children.Add(new TextBlock
+        {
+            Text = "Hub " + (typeof(HubSettingsDialog).Assembly.GetName().Version ?? new Version(1, 0, 0)).ToString(3),
+            Opacity = 0.5, FontSize = 11, Margin = new Thickness(0, 14, 0, 0),
+        });
         var autostart = new CheckBox { Content = "Démarrer avec Windows", IsChecked = Hub.Interop.AutoStart.IsEnabled(), Margin = new Thickness(0, 8, 0, 0) };
         left.Children.Add(autostart);
         var updates = new CheckBox { Content = $"Proposer les mises à jour (version {Hub.Interop.Updater.Current.ToString(3)})", IsChecked = settings.AutoUpdate, Margin = new Thickness(0, 8, 0, 0) };
