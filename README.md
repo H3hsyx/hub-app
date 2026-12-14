@@ -13,7 +13,7 @@ Si Windows affiche « Windows a protégé votre ordinateur », clique sur **Info
 
 ## Utiliser
 
-- **Ouvrir :** **Win+Alt+H**, ou le clic droit maintenu sur le bureau en glissant vite à gauche puis à droite. Un bouton dans la barre des tâches peut être ajouté dans les réglages du hub.
+- **Ouvrir :** **Win+Alt+H**, ou le clic du milieu (la molette) maintenu sur le bureau en glissant vite à gauche puis à droite. Le bouton du geste se change dans les réglages. Un bouton dans la barre des tâches peut être ajouté dans les réglages du hub.
 - **Quitter :** réglages du hub › « Quitter Hub ».
 - **Fermer :** Échap, un clic dans le vide, ou ✕.
 - **Widgets :** ＋ pour en ajouter, et un clic droit sur un widget pour ses réglages.

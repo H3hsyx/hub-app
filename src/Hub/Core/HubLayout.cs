@@ -53,7 +53,7 @@ public sealed class HubSettings
     public double BlurRadius { get; set; } = 40;
     public double Dim { get; set; } = 0.35;
     public string OpenHotkey { get; set; } = "Win+Alt+H";
-    public string GestureButton { get; set; } = "Right";
+    public string GestureButton { get; set; } = "Middle"; // clic du milieu par defaut : le clic droit garde son menu
     public double ButtonOffsetX { get; set; } = 0;
     public bool ShowTaskbarButton { get; set; }           // carre bleu sur la barre des taches (cache par defaut)
     // design system global du verre (voir GlassTheme)

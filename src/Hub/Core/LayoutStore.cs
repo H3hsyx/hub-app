@@ -95,7 +95,7 @@ public sealed class LayoutStore
         layout.Widgets = (layout.Widgets ?? new()).Where(w => w != null).ToList();
         layout.Settings ??= new HubSettings();
         layout.Settings.OpenHotkey ??= "";
-        layout.Settings.GestureButton ??= "Right";
+        layout.Settings.GestureButton ??= "Middle";
         foreach (var w in layout.Widgets)
         {
             w.Type ??= "";
