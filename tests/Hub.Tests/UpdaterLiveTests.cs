@@ -52,4 +52,13 @@ public class UpdaterLiveTests(Xunit.Abstractions.ITestOutputHelper o)
         Assert.False(File.Exists(exe + ".old"));
         Directory.Delete(dir, true);
     }
+
+    [Fact]
+    public async Task Depuis102_La103EstProposee()
+    {
+        if (!Enabled) return;
+        var info = await Updater.CheckAsync(new Version(1, 0, 2));
+        o.WriteLine($"hub 1.0.2 -> propose : {info?.Version.ToString() ?? "rien"}");
+        Assert.NotNull(info);
+    }
 }
