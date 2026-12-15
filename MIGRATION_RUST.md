@@ -206,6 +206,21 @@ pas d'images). La comparaison de la mémoire « hub ouvert » est donc favorable
 | Processeur, hub ouvert immobile | non mesuré | 0 % (aucune image dessinée) |
 | Fluidité de l'animation d'ouverture | non mesurée | 108 à 150 images/s (une par rafraîchissement de l'écran) |
 
+Deuxième mesure Rust, après les corrections (cache vidé, appareil créé pendant la capture), même protocole :
+
+| Mesure | Rust avant | Rust après |
+|---|---|---|
+| Ouverture (3 essais) | 452 / 294 / 306 ms | 440 / 366 / 272 ms |
+| Hub ouvert : mémoire privée | 150 / 170 / 175 Mo | 160 / 178 / 177 Mo |
+| Refermé depuis 3 s : mémoire privée | 119 / 132 / 136 Mo | 137 / 140 / 133 Mo |
+| Fermé depuis 30 s (appareil rendu) | 40 Mo | **25 Mo** |
+
+Constat honnête : vider le cache Direct2D, qui gagnait 30 à 40 Mo dans le test automatique, ne change rien de mesurable
+dans la vraie fenêtre (le pilote reprend cette mémoire) ; la mémoire après libération baisse de 40 à 25 Mo.
+L'ouverture à froid gagne peu (440 contre 452 ms) : la création de l'appareil (184 ms) dépasse la capture (69 ms).
+Les écarts d'un essai à l'autre (272 à 366 ms à chaud) sont du même ordre que les gains : il faudra plus d'essais.
+Piste restante pour l'ouverture à froid : démarrer l'appareil graphique dès l'appui du geste (phase 4).
+
 Mesures internes Rust (ouverture à froid) : capture 46 ms, verre dépoli 66 ms, 9 cartes 94 ms, première image 115 ms
 après le raccourci. La première image est identique au bureau (l'animation part de « aucun flou ») : le premier
 changement *visible* arrive pendant l'animation, pour les deux versions. Création de l'appareil graphique : 120 à 200 ms
