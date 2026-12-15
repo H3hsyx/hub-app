@@ -1,11 +1,11 @@
 [workspace]
 resolver = "2"
-members = ["crates/hub-core"]
+members = ["crates/hub-core", "crates/hub-sys"]
 
 [workspace.package]
 version = "1.0.3"
 edition = "2021"
-rust-version = "1.80"
+rust-version = "1.85"
 
 [profile.release]
 opt-level = 3
