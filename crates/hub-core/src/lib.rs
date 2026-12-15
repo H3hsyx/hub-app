@@ -12,6 +12,7 @@ mod lenient;
 pub mod motion;
 pub mod ops;
 pub mod primitives;
+pub mod search;
 pub mod secret;
 pub mod shape;
 pub mod snapping;

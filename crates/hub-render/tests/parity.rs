@@ -320,3 +320,44 @@ fn mode_edition_comme_wpf() {
         assert!(d.mean < 2.0 && d.visible < 0.05, "{name} : rendu trop différent de WPF : {d:?}");
     }
 }
+
+#[test]
+fn dialogue_ajouter_comme_wpf() {
+    use hub_core::catalog::ALL;
+    use hub_core::search::matches;
+    use hub_render::dialog::Picker;
+    let gpu = Gpu::new(true).unwrap();
+    let mut results = Vec::new();
+    for (name, query) in [("dialogue-ajouter", ""), ("dialogue-ajouter-recherche", "me")] {
+        let rows: Vec<(&str, &str)> = ALL.iter().filter(|t| matches(t.name, query)).map(|t| (t.icon, t.name)).collect();
+        // texte posé par le code dans la référence C# : WPF laisse la barre de saisie au début
+        let picker = Picker { query, caret: Some(0), rows: &rows, hover: None, scroll: 0, close_hover: false };
+        let expected = reference(name);
+        let size = picker.size();
+        assert_eq!((size.width as u32, size.height as u32), (expected.width, expected.height), "{name} : taille de la fenêtre");
+        let actual = gpu.render(expected.width, expected.height, |_| picker.draw(&gpu)).unwrap();
+        results.push((name, report_fine(name, &actual, &expected)));
+    }
+    for (name, d) in results {
+        assert!(d.mean < 2.0 && d.visible < 0.05, "{name} : rendu trop différent de WPF : {d:?}");
+    }
+}
+
+#[test]
+fn menu_carte_comme_wpf() {
+    use hub_render::dialog::Menu;
+    let gpu = Gpu::new(true).unwrap();
+    let items = [("Réglages", false), ("Dupliquer", false), ("Mettre devant", false), ("Retirer", true)];
+    let mut results = Vec::new();
+    for (name, hover) in [("menu-carte", None), ("menu-carte-survol", Some(1))] {
+        let menu = Menu { items: &items, hover };
+        let expected = reference(name);
+        let s = menu.size();
+        assert_eq!((s.width as u32, s.height as u32), (expected.width, expected.height), "{name} : taille");
+        let actual = gpu.render(expected.width, expected.height, |_| menu.draw(&gpu)).unwrap();
+        results.push((name, report_fine(name, &actual, &expected)));
+    }
+    for (name, d) in results {
+        assert!(d.mean < 2.0 && d.visible < 0.05, "{name} : rendu trop différent de WPF : {d:?}");
+    }
+}

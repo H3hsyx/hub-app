@@ -24,7 +24,13 @@ ce qui est vérifié, et quelle est la prochaine étape.
 | 6 | Parité visuelle (captures de référence + comparaison automatique), mesures, tests prolongés | à faire |
 | 7 | Publication : script Rust, mise à jour depuis la 1.0.x C#, retour arrière, suppression du code C# | à faire |
 
-**Prochaine étape à effectuer : suite de la phase 4 — menu des cartes puis boîtes de dialogue** (détail en §7).
+**Prochaine étape à effectuer : suite de la phase 4 — réglages d'un widget, réglages du hub, modèles, mise à jour, désinstallation** (détail en §7).
+
+Fait depuis : curseurs ; sélecteur « Ajouter » (vraie fenêtre, recherche sans accents, Entrée, clic, molette, ✕, Échap,
+en-tête déplaçable, barre de saisie qui clignote) ; menu du clic droit (Dupliquer, Mettre devant, Retirer ; « Réglages »
+attend sa fenêtre). Références C# rendues avec les **vraies classes** `WidgetPicker` et `ContextMenu` et le vrai `Dark.xaml`
+(test `ImagesDeReference_Dialogues`). Mesuré : le rembourrage du champ de texte WPF s'applique deux fois (champ de 41 px),
+la liste a un rembourrage de 1 (modèle WPF par défaut). 117 tests Rust. Hub.exe : 0,82 Mo. Pas encore essayé à la main.
 
 ---
 

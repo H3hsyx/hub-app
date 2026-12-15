@@ -25,7 +25,7 @@ pub(crate) fn rgba(a: u8, r: u8, g: u8, b: u8) -> D2D1_COLOR_F {
     D2D1_COLOR_F { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a: a as f32 / 255.0 }
 }
 
-pub(crate) fn rf(r: Rect) -> D2D_RECT_F {
+pub fn rf(r: Rect) -> D2D_RECT_F {
     D2D_RECT_F { left: r.x as f32, top: r.y as f32, right: r.right() as f32, bottom: r.bottom() as f32 }
 }
 

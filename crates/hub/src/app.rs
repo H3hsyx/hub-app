@@ -4,6 +4,8 @@
 //! Hub fermé : aucune fenêtre affichée, aucune image dessinée, aucune minuterie de dessin ; la boucle de messages
 //! attend (GetMessage). Pendant une animation seulement, une image par rafraîchissement de l'écran.
 
+use crate::menu::{self, Choice, MenuWindow};
+use crate::picker::{self, PickerDialog};
 use crate::view::{self, Anim, Button, CardView, Painter};
 use crate::Config;
 use hub_core::geometry::{from_viewport, MIN_WIDGET_SIZE_DIP};
@@ -111,6 +113,9 @@ pub struct App {
     bar_hover: Option<EditAction>,
     drag: Option<Drag>,
     guides: (Vec<f64>, Vec<f64>),
+    /// boîte de dialogue ouverte : le hub ne réagit plus à la souris ni au clavier (fenêtre modale en C#)
+    picker: Option<PickerDialog>,
+    menu: Option<MenuWindow>,
 }
 
 thread_local! {
@@ -198,6 +203,8 @@ pub fn run(config: Config) -> Result<()> {
         bar_hover: None,
         drag: None,
         guides: (Vec::new(), Vec::new()),
+        picker: None,
+        menu: None,
     };
     app.register_hotkey();
     app.start_hook();
@@ -246,6 +253,24 @@ fn guarded(f: impl FnOnce(&mut App) -> Result<()>) {
     }
 }
 
+extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let mut handled = false;
+    guarded(|a| {
+        handled = if a.menu.as_ref().is_some_and(|m| m.hwnd == hwnd) {
+            a.on_menu(msg, wparam, lparam)?
+        } else {
+            a.on_picker(msg, wparam, lparam)?
+        };
+        Ok(())
+    });
+    if handled {
+        LRESULT(0)
+    } else {
+        // SAFETY: traitement par défaut.
+        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+    }
+}
+
 fn dispatch(msg: &MSG) {
     if msg.hwnd.is_invalid() {
         let m = *msg;
@@ -279,6 +304,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             guarded(move |a| a.on_mouse_up());
             true
         }
+        WM_RBUTTONUP => {
+            guarded(move |a| a.on_right_click(point));
+            true
+        }
+        // curseurs : main sur les boutons, déplacer / redimensionner en mode édition
+        WM_SETCURSOR if (lparam.0 & 0xFFFF) as u32 == HTCLIENT => with_app(|a| a.set_cursor()).unwrap_or(false),
         WM_CAPTURECHANGED => {
             guarded(|a| a.on_mouse_up());
             false
@@ -544,6 +575,12 @@ impl App {
 
     pub fn close(&mut self) {
         self.cancel_preview_timer();
+        if let Some(d) = self.picker.take() {
+            d.destroy();
+        }
+        if let Some(m) = self.menu.take() {
+            m.destroy();
+        }
         self.set_edit_mode(false);
         if !self.open.swap(false, Ordering::Relaxed) && self.screen.is_none() {
             return;
@@ -633,7 +670,50 @@ impl App {
         })
     }
 
+    /// Curseur selon ce qui est sous la souris (comme `Cursor` des éléments WPF) ; `false` : curseur normal.
+    fn set_cursor(&self) -> bool {
+        let Some(viewport) = self.viewport() else { return false };
+        let mut pt = POINT::default();
+        // SAFETY: position de la souris ramenée dans la fenêtre du hub.
+        unsafe {
+            if GetCursorPos(&mut pt).is_err() || !windows::Win32::Graphics::Gdi::ScreenToClient(self.hwnd, &mut pt).as_bool() {
+                return false;
+            }
+        }
+        let p = self.to_dip(Point { x: pt.x as f64, y: pt.y as f64 });
+        let on_button = view::buttons(viewport).iter().any(|(r, _, _)| r.contains(p))
+            || (self.edit && edit_bar_layout(viewport).is_ok_and(|(_, b)| b.iter().any(|(r, _, _)| r.contains(p))));
+        let shape = if on_button {
+            Some(IDC_HAND)
+        } else if self.edit {
+            // même ordre que le clic : de la carte la plus en avant à la plus en arrière, croix (qui dépasse) comprise
+            self.cards.iter().rev().filter(|c| !c.removing).find_map(|c| {
+                let local = self.in_card(c, p);
+                if remove_button_rect(c.rect).contains(local) {
+                    Some(IDC_HAND)
+                } else if grip_rect(c.rect).contains(local) {
+                    Some(IDC_SIZENWSE)
+                } else {
+                    c.rect.contains(local).then_some(IDC_SIZEALL)
+                }
+            })
+        } else {
+            None
+        };
+        let Some(shape) = shape else { return false };
+        // SAFETY: curseur système partagé.
+        unsafe {
+            if let Ok(c) = LoadCursorW(None, shape) {
+                SetCursor(Some(c));
+            }
+        }
+        true
+    }
+
     fn on_key(&mut self, vk: u16) -> Result<()> {
+        if self.picker.is_some() {
+            return Ok(());
+        }
         let ctrl = key_down(VK_CONTROL.0);
         match vk {
             v if v == VK_ESCAPE.0 => {
@@ -659,6 +739,14 @@ impl App {
         if !self.open.load(Ordering::Relaxed) {
             return Ok(());
         }
+        if let Some(d) = &self.picker {
+            d.show(); // boîte de dialogue ouverte : elle reprend la main
+            return Ok(());
+        }
+        if let Some(m) = self.menu.take() {
+            m.destroy(); // un clic ailleurs ferme le menu, sans rien faire d'autre
+            return Ok(());
+        }
         let p = self.to_dip(p);
         let Some(viewport) = self.viewport() else { return Ok(()) };
         if self.edit {
@@ -680,7 +768,8 @@ impl App {
                     self.set_edit_mode(!self.edit);
                     return self.redraw();
                 }
-                // shortcut: ajout, modèles et réglages arrivent avec les boîtes de dialogue (suite de la phase 4)
+                Button::Add => return self.open_picker(),
+                // shortcut: modèles et réglages arrivent avec leurs boîtes de dialogue (suite de la phase 4)
                 _ => {}
             }
             return Ok(());
@@ -900,6 +989,162 @@ impl App {
         self.update_overlaps();
         self.save();
         self.redraw()
+    }
+
+    // ---------------- menu du clic droit ----------------
+
+    fn on_right_click(&mut self, p_px: Point) -> Result<()> {
+        if !self.open.load(Ordering::Relaxed) || self.picker.is_some() || self.drag.is_some() {
+            return Ok(());
+        }
+        if let Some(m) = self.menu.take() {
+            m.destroy();
+        }
+        let p = self.to_dip(p_px);
+        let Some(i) = self.card_at(p) else { return Ok(()) };
+        let Some((monitor, scale)) = self.screen.as_ref().map(|s| (s.monitor, s.scale)) else { return Ok(()) };
+        let target = self.cards[i].id.clone();
+        let at = Point { x: monitor.x + p_px.x, y: monitor.y + p_px.y };
+        let hwnd = self.hwnd;
+        let gpu = self.gpu()?;
+        self.menu = Some(MenuWindow::open(hwnd, Some(dialog_proc), at, scale, target, gpu)?);
+        Ok(())
+    }
+
+    fn on_menu(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Result<bool> {
+        let Some(mut m) = self.menu.take() else { return Ok(false) };
+        let action = m.handle(msg, wparam, lparam);
+        let handled = action.is_some();
+        match action.unwrap_or(menu::Action::None) {
+            menu::Action::None => self.menu = Some(m),
+            menu::Action::Redraw => {
+                if let Some(gpu) = self.gpu.as_ref() {
+                    m.draw(gpu)?;
+                }
+                self.menu = Some(m);
+            }
+            menu::Action::Close => m.destroy(),
+            menu::Action::Chosen(choice) => {
+                let target = m.target.clone();
+                m.destroy();
+                self.focus_hub();
+                self.on_menu_choice(choice, &target)?;
+            }
+        }
+        Ok(handled)
+    }
+
+    fn on_menu_choice(&mut self, choice: Choice, id: &str) -> Result<()> {
+        match choice {
+            Choice::Duplicate => {
+                let Some(index) = self.layout.widgets.iter().position(|w| w.id == id) else { return Ok(()) };
+                let copy = hub_core::ops::duplicate(&mut self.layout, index).clone();
+                self.show_new_card(&copy)?;
+                self.commit();
+                self.redraw()
+            }
+            Choice::Front => {
+                // l'ordre de la liste est l'ordre d'empilement : le dernier est devant
+                hub_core::ops::bring_to_front(&mut self.layout, id);
+                if let Some(i) = self.cards.iter().position(|c| c.id == id) {
+                    let c = self.cards.remove(i);
+                    self.cards.push(c);
+                }
+                self.save();
+                self.redraw()
+            }
+            Choice::Remove => match self.cards.iter().position(|c| c.id == id) {
+                Some(i) => self.remove(i),
+                None => Ok(()),
+            },
+            // shortcut: la fenêtre de réglages d'un widget arrive juste après (suite de la phase 4)
+            Choice::Settings => Ok(()),
+        }
+    }
+
+    // ---------------- ajouter un widget ----------------
+
+    fn open_picker(&mut self) -> Result<()> {
+        let Some((monitor, scale)) = self.screen.as_ref().map(|s| (s.monitor, s.scale)) else { return Ok(()) };
+        let mut d = PickerDialog::open(self.hwnd, Some(dialog_proc), monitor, scale)?;
+        d.draw(self.gpu()?)?;
+        d.show();
+        self.picker = Some(d);
+        Ok(())
+    }
+
+    /// Message de la boîte de dialogue ; `false` : traitement par défaut de Windows.
+    fn on_picker(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Result<bool> {
+        let Some(mut d) = self.picker.take() else { return Ok(false) };
+        let action = d.handle(msg, wparam, lparam);
+        let handled = action.is_some();
+        match action.unwrap_or(picker::Action::None) {
+            picker::Action::None => self.picker = Some(d),
+            picker::Action::Redraw => {
+                if let Some(gpu) = self.gpu.as_ref() {
+                    d.draw(gpu)?;
+                }
+                self.picker = Some(d);
+            }
+            picker::Action::Close => {
+                d.destroy();
+                self.focus_hub();
+            }
+            picker::Action::Add(t) => {
+                d.destroy();
+                self.focus_hub();
+                self.add_widget(t)?;
+            }
+        }
+        Ok(handled)
+    }
+
+    fn focus_hub(&self) {
+        // SAFETY: le clavier revient à la fenêtre du hub.
+        unsafe {
+            let _ = SetForegroundWindow(self.hwnd);
+            let _ = SetFocus(Some(self.hwnd));
+        }
+    }
+
+    /// Nouveau widget, centré, à sa taille par défaut ; il apparaît comme à l'ouverture. Ctrl+Z le retire.
+    fn add_widget(&mut self, t: &hub_core::catalog::WidgetType) -> Result<()> {
+        let mut w = hub_core::WidgetInstance {
+            kind: t.id.into(),
+            w: t.default_w,
+            h: t.default_h,
+            x: (1.0 - t.default_w) / 2.0,
+            y: (1.0 - t.default_h) / 2.0,
+            ..Default::default()
+        };
+        if t.id == "spotify-lyrics" {
+            w.options.entry("mode".into()).or_insert_with(|| "lyrics".into()); // comme la fabrique C# de ce type
+        }
+        self.layout.widgets.push(w.clone());
+        self.show_new_card(&w)?;
+        self.commit();
+        self.redraw()
+    }
+
+    /// Carte d'un widget qui vient d'arriver (ajout, copie) : elle apparaît comme à l'ouverture.
+    fn show_new_card(&mut self, w: &hub_core::WidgetInstance) -> Result<()> {
+        let Some(viewport) = self.viewport() else { return Ok(()) };
+        let r = view::place(w, viewport);
+        let Some(card) = self.painter().map(|p| p.card(w, r, 0.0)) else { return Ok(()) };
+        let mut card = card?;
+        let (now, animate) = (self.now(), self.animations());
+        if self.edit {
+            card.scale = Anim::new(timing::EDIT_SCALE);
+            card.outline = Anim::new(1.0);
+            card.grip = Anim::new(0.66);
+        }
+        card.fade.from(0.0, timing::APPEAR_FADE_MS, timing::OUT, now, animate);
+        card.dy.from(timing::APPEAR_OFFSET, timing::APPEAR_MOVE_MS, timing::OUT, now, animate);
+        let to = card.scale.target();
+        card.scale.from(timing::APPEAR_SCALE * to, timing::APPEAR_MOVE_MS, timing::OUT, now, animate);
+        self.cards.push(card);
+        self.update_overlaps();
+        Ok(())
     }
 
     // ---------------- geste ----------------

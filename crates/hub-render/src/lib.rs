@@ -6,6 +6,7 @@ pub mod background;
 pub mod capture;
 pub mod chrome;
 pub mod compare;
+pub mod dialog;
 pub mod glass;
 pub mod gpu;
 pub mod icons;

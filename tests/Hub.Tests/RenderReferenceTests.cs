@@ -201,6 +201,78 @@ public class RenderReferenceTests
         });
     }
 
+    private static readonly string Theme = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "Hub", "Themes", "Dark.xaml"));
+
+    /// <summary>Vraies boites de dialogue C#, avec le vrai theme Dark.xaml, affichees hors ecran puis rendues.</summary>
+    [Fact]
+    public void ImagesDeReference_Dialogues()
+    {
+        if (!Enabled) return;
+        Sta.Run(() =>
+        {
+            if (Application.Current == null) _ = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            if (Application.Current!.Resources.MergedDictionaries.Count == 0)
+                using (var f = File.OpenRead(Theme))
+                    Application.Current.Resources.MergedDictionaries.Add((ResourceDictionary)System.Windows.Markup.XamlReader.Load(f));
+            var owner = new Window { Left = -20000, Top = -20000, Width = 10, Height = 10, ShowInTaskbar = false, WindowStyle = WindowStyle.None, ShowActivated = false };
+            owner.Show();
+            void Shot(Window dialog, string name, Action<Window>? before = null)
+            {
+                dialog.Left = -20000; dialog.Top = -20000; dialog.WindowStartupLocation = WindowStartupLocation.Manual; dialog.ShowActivated = false;
+                dialog.Show();
+                before?.Invoke(dialog);
+                dialog.UpdateLayout();
+                var content = (FrameworkElement)dialog.Content;
+                var bmp = new RenderTargetBitmap((int)Math.Ceiling(content.ActualWidth), (int)Math.Ceiling(content.ActualHeight), 96, 96, PixelFormats.Pbgra32);
+                bmp.Render(content);
+                Save(bmp, name);
+                dialog.Close();
+            }
+            Shot(new WidgetPicker(owner, Hub.Widgets.WidgetCatalog.All), "dialogue-ajouter");
+            Shot(new WidgetPicker(owner, Hub.Widgets.WidgetCatalog.All), "dialogue-ajouter-recherche", d =>
+                FindChild<TextBox>(d)!.Text = "me");
+            // menu du clic droit d'une carte (WidgetHost) : rendu par le modele ContextMenu de Dark.xaml
+            foreach (var (name, hover) in new[] { ("menu-carte", -1), ("menu-carte-survol", 1) })
+            {
+                var menu = new ContextMenu();
+                var i = 0;
+                foreach (var (header, danger) in new[] { ("Réglages", false), ("Dupliquer", false), ("Mettre devant", false), ("Retirer", true) })
+                {
+                    var item = new MenuItem { Header = header };
+                    if (danger) item.Style = (Style)Application.Current.FindResource("Hub.DangerMenuItem");
+                    menu.Items.Add(item);
+                    i++;
+                }
+                menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Absolute;
+                menu.HorizontalOffset = -20000; menu.VerticalOffset = -20000;
+                menu.IsOpen = true;
+                menu.UpdateLayout();
+                if (hover >= 0)
+                {
+                    var bd = (Border)((MenuItem)menu.Items[hover]).Template.FindName("bd", (MenuItem)menu.Items[hover]);
+                    bd.Background = (Brush)Application.Current.FindResource("Hub.Hover"); // etat survole du modele
+                }
+                menu.UpdateLayout();
+                var bmp = new RenderTargetBitmap((int)Math.Ceiling(menu.ActualWidth), (int)Math.Ceiling(menu.ActualHeight), 96, 96, PixelFormats.Pbgra32);
+                bmp.Render(menu);
+                Save(bmp, name);
+                menu.IsOpen = false;
+            }
+            owner.Close();
+        });
+    }
+
+    private static T? FindChild<T>(DependencyObject d) where T : DependencyObject
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(d); i++)
+        {
+            var c = VisualTreeHelper.GetChild(d, i);
+            if (c is T t) return t;
+            if (FindChild<T>(c) is { } found) return found;
+        }
+        return null;
+    }
+
     private static ControlTemplate FlatButton()
     {
         var bd = new FrameworkElementFactory(typeof(Border));

@@ -7,6 +7,8 @@
 #![windows_subsystem = "windows"]
 
 mod app;
+mod menu;
+mod picker;
 mod view;
 
 use hub_core::LayoutStore;
