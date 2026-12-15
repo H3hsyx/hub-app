@@ -78,7 +78,50 @@ pub enum Kind {
     Paint {
         height: f64,
     },
+    /// onglets soulignés (TabControl de Dark.xaml) : en-tête, puis le contenu de l'onglet choisi (marge 16,14)
+    Tabs {
+        titles: Vec<String>,
+        selected: usize,
+        content: Box<Node>,
+    },
+    /// ligne « étiquette | réglage » (colonne d'étiquette de 110, étiquette grise centrée verticalement)
+    Line {
+        label: String,
+        control: Box<Node>,
+    },
+    /// curseur suivi de sa valeur (44 de large, alignée à droite, grise)
+    SliderValue {
+        min: f64,
+        max: f64,
+        value: f64,
+        unit: Unit,
+    },
+    /// pastilles de couleur (18, espacées de 5) puis champ « #RRGGBB » (80 de large)
+    Colors {
+        palette: Vec<&'static str>,
+        hex: String,
+    },
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unit {
+    /// 0-1 affiché en %
+    Percent,
+    /// valeur entière en px
+    Px,
+}
+
+impl Unit {
+    pub fn format(self, v: f64) -> String {
+        match self {
+            Unit::Percent => format!("{:.0} %", v * 100.0),
+            Unit::Px => format!("{v:.0} px"),
+        }
+    }
+}
+
+/// Identifiants des pastilles de couleur (la 1re, la 2e…).
+pub const DOTS: [&str; 7] = ["dot0", "dot1", "dot2", "dot3", "dot4", "dot5", "dot6"];
 
 #[derive(Clone, Debug)]
 pub struct Node {
@@ -164,6 +207,20 @@ pub fn disabled(mut n: Node) -> Node {
     }
     n
 }
+pub fn tabs(titles: &[&str], selected: usize, content: Node) -> Node {
+    Node::new("tabs", Kind::Tabs { titles: titles.iter().map(|t| t.to_string()).collect(), selected, content: Box::new(content) })
+}
+pub fn line(l: &str, control: Node) -> Node {
+    Node::new("", Kind::Line { label: l.into(), control: Box::new(control) }).margin(th(0.0, 0.0, 0.0, 10.0))
+}
+pub fn slider_value(id: &'static str, min: f64, max: f64, value: f64, unit: Unit) -> Node {
+    Node::new(id, Kind::SliderValue { min, max, value: value.clamp(min, max), unit })
+}
+/// Choix de couleur ; `id` est celui du champ « #RRGGBB ».
+pub fn colors(id: &'static str, palette: &[&'static str], hex: &str) -> Node {
+    Node::new(id, Kind::Colors { palette: palette.to_vec(), hex: hex.into() })
+}
+
 pub fn paint(id: &'static str, width: f64, height: f64) -> Node {
     Node::new(id, Kind::Paint { height }).width(width)
 }
@@ -173,6 +230,11 @@ pub fn ok_cancel(cancel: &str, ok: &str) -> Node {
     hstack(vec![button("cancel", cancel, false).margin(th(0.0, 0.0, 8.0, 0.0)), button("ok", ok, true)])
         .align(Align::Right)
         .margin(th(0.0, 16.0, 0.0, 0.0))
+}
+
+/// En-tête des onglets : texte entre deux rembourrages de 8, soulignement de 2, filet de 1.
+pub fn tab_header_height() -> f64 {
+    8.0 + line_height(13.0) + 8.0 + 2.0 + 1.0
 }
 
 fn text_style(size: f64, weight: u16, color: Color) -> TextStyle<'static> {
@@ -253,6 +315,7 @@ pub fn measure_node(n: &Node, avail: f64) -> Result<(f64, f64)> {
             }
         }
         Kind::Slider { .. } => (n.width.unwrap_or(inner), 18.0),
+        Kind::Check { text, .. } if text.is_empty() => (24.0, 16.0), // case seule : pas de ligne de texte
         Kind::Check { text, .. } => {
             let (tw, thh) = measure(text, &text_style(13.0, 400, TEXT))?;
             (16.0 + 8.0 + tw, thh.max(16.0))
@@ -264,6 +327,16 @@ pub fn measure_node(n: &Node, avail: f64) -> Result<(f64, f64)> {
             (padding.left + tw + padding.right, padding.top + thh + padding.bottom)
         }
         Kind::Paint { height } => (n.width.unwrap_or(inner), *height),
+        Kind::Tabs { content, .. } => {
+            let (_, ch) = measure_node(content, inner - 32.0)?;
+            (n.width.unwrap_or(inner), tab_header_height() + 14.0 + ch + 14.0)
+        }
+        Kind::Line { control, .. } => {
+            let (_, ch) = measure_node(control, inner - 110.0)?;
+            (inner, ch.max(line_height(13.0)))
+        }
+        Kind::SliderValue { .. } => (inner, 18.0),
+        Kind::Colors { .. } => (inner, crate::dialog::text_box_height()),
     };
     Ok((w + m.left + m.right, h + m.top + m.bottom))
 }
@@ -302,6 +375,19 @@ pub fn arrange(n: &Node, x: f64, y: f64, slot: f64, out: &mut Arranged) -> Resul
                 let (cw, _) = measure_node(c, f64::INFINITY)?;
                 arrange(c, cx, r.y, cw, out)?;
                 cx += cw;
+            }
+        }
+        Kind::Tabs { content, .. } => {
+            arrange(content, r.x + 16.0, r.y + tab_header_height() + 14.0, r.width - 32.0, out)?;
+        }
+        Kind::Line { control, .. } => {
+            let (_, ch) = measure_node(control, r.width - 110.0)?;
+            arrange(control, r.x + 110.0, r.y + (r.height - ch) / 2.0, r.width - 110.0, out)?;
+        }
+        Kind::Colors { palette, .. } => {
+            let h = r.height;
+            for (i, _) in palette.iter().enumerate() {
+                out.rects.push((DOTS[i], rect(r.x + i as f64 * 23.0, r.y + (h - 18.0) / 2.0, 18.0, 18.0)));
             }
         }
         _ => {}
@@ -361,24 +447,7 @@ fn draw_node(
                 draw_text(gpu, text, &s, r.x, r.y, None)?;
             }
         }
-        Kind::Slider { min, max, value } => {
-            let cy = r.y + 9.0;
-            let f = if max > min { ((value - min) / (max - min)).clamp(0.0, 1.0) } else { 0.0 };
-            let thumb_x = r.x + f * (r.width - 12.0);
-            // SAFETY: dessin pendant BeginDraw.
-            unsafe {
-                dc.FillRoundedRectangle(&rounded(rect(r.x, cy - 1.5, r.width, 3.0), 1.5), &solid(dc, c(THUMB))?);
-                if thumb_x > r.x {
-                    dc.FillRoundedRectangle(&rounded(rect(r.x, cy - 1.5, thumb_x - r.x, 3.0), 1.5), &solid(dc, c(TEXT))?);
-                }
-                let e = windows::Win32::Graphics::Direct2D::D2D1_ELLIPSE {
-                    point: crate::glass::v2(thumb_x + 6.0, cy),
-                    radiusX: 6.0,
-                    radiusY: 6.0,
-                };
-                dc.FillEllipse(&e, &solid(dc, c(TEXT))?);
-            }
-        }
+        Kind::Slider { min, max, value } => draw_slider(gpu, r, *min, *max, *value)?,
         Kind::Check { text, checked } => {
             let lh = measure(text, &text_style(13.0, 400, TEXT))?.1;
             let h = lh.max(16.0);
@@ -431,6 +500,80 @@ fn draw_node(
             draw_text(gpu, text, &s, r.x + padding.left, r.y + padding.top, None)?;
         }
         Kind::Paint { .. } => paint(n.id, r)?,
+        Kind::Tabs { titles, selected, content } => {
+            let header = tab_header_height();
+            // SAFETY: dessin pendant BeginDraw.
+            unsafe {
+                dc.FillRectangle(&crate::glass::rf(rect(r.x, r.y + header - 1.0, r.width, 1.0)), &solid(dc, c(crate::dialog::BORDER))?);
+            }
+            let mut x = r.x + 16.0;
+            for (k, t) in titles.iter().enumerate() {
+                let on = k == *selected;
+                let (tw, _) = measure(t, &text_style(13.0, 400, TEXT))?;
+                let color = if on { Color::WHITE } else { Color::rgb(0x77, 0x77, 0x77) };
+                draw_text(gpu, t, &text_style(13.0, 400, color), x, r.y + 8.0, None)?;
+                if on {
+                    // SAFETY: dessin pendant BeginDraw.
+                    unsafe {
+                        dc.FillRectangle(&crate::glass::rf(rect(x, r.y + header - 3.0, tw, 2.0)), &solid(dc, c(TEXT))?);
+                    }
+                }
+                x += tw + 18.0;
+            }
+            draw_node(gpu, content, at, state, paint, i)?;
+        }
+        Kind::Line { label, control } => {
+            let lh = line_height(13.0);
+            draw_text(gpu, label, &text_style(13.0, 400, MUTED), r.x, r.y + (r.height - lh) / 2.0, Some(110.0))?;
+            draw_node(gpu, control, at, state, paint, i)?;
+        }
+        Kind::SliderValue { min, max, value, unit } => {
+            draw_slider(gpu, rect(r.x, r.y, r.width - 44.0, 18.0), *min, *max, *value)?;
+            let t = unit.format(*value);
+            let (tw, lh) = measure(&t, &text_style(13.0, 400, MUTED))?;
+            draw_text(gpu, &t, &text_style(13.0, 400, MUTED), r.right() - tw, r.y + (18.0 - lh) / 2.0, None)?;
+        }
+        Kind::Colors { palette, hex } => {
+            for p in palette {
+                let d = at.rects[*i].1;
+                *i += 1;
+                let col = hub_core::color::parse_color(p).unwrap_or(Color::WHITE);
+                // SAFETY: dessin pendant BeginDraw.
+                unsafe {
+                    let e = windows::Win32::Graphics::Direct2D::D2D1_ELLIPSE {
+                        point: crate::glass::v2(d.x + 9.0, d.y + 9.0),
+                        radiusX: 9.0,
+                        radiusY: 9.0,
+                    };
+                    dc.FillEllipse(&e, &solid(dc, c(col))?);
+                    if p.eq_ignore_ascii_case(hex.trim()) {
+                        // Border d'épaisseur 2 : anneau à l'intérieur du cercle
+                        let ring = windows::Win32::Graphics::Direct2D::D2D1_ELLIPSE { radiusX: 8.0, radiusY: 8.0, ..e };
+                        dc.DrawEllipse(&ring, &solid(dc, c(TEXT))?, 2.0, None);
+                    }
+                }
+            }
+            let caret = if state.focus == Some(n.id) { state.caret } else { None };
+            let b = rect(r.x + palette.len() as f64 * 23.0 + 4.0, r.y, 80.0, r.height);
+            crate::dialog::draw_text_box_padded(gpu, b, hex, "", caret, 6.0)?;
+        }
+    }
+    Ok(())
+}
+
+fn draw_slider(gpu: &Gpu, r: Rect, min: f64, max: f64, value: f64) -> Result<()> {
+    let dc = &gpu.dc;
+    let cy = r.y + 9.0;
+    let f = if max > min { ((value - min) / (max - min)).clamp(0.0, 1.0) } else { 0.0 };
+    let thumb_x = r.x + f * (r.width - 12.0);
+    // SAFETY: dessin pendant BeginDraw.
+    unsafe {
+        dc.FillRoundedRectangle(&rounded(rect(r.x, cy - 1.5, r.width, 3.0), 1.5), &solid(dc, c(THUMB))?);
+        if thumb_x > r.x {
+            dc.FillRoundedRectangle(&rounded(rect(r.x, cy - 1.5, thumb_x - r.x, 3.0), 1.5), &solid(dc, c(TEXT))?);
+        }
+        let e = windows::Win32::Graphics::Direct2D::D2D1_ELLIPSE { point: crate::glass::v2(thumb_x + 6.0, cy), radiusX: 6.0, radiusY: 6.0 };
+        dc.FillEllipse(&e, &solid(dc, c(TEXT))?);
     }
     Ok(())
 }
@@ -479,13 +622,15 @@ pub fn apply_values(n: &mut Node, v: &Values) {
             (Kind::Check { checked, .. }, Value::Bool(b)) => *checked = *b,
             (Kind::Combo { selected, .. }, Value::Choice(i)) => *selected = *i,
             (Kind::TextBox { text }, Value::Text(t)) => *text = t.clone(),
+            (Kind::SliderValue { value, .. }, Value::Num(x)) => *value = *x,
+            (Kind::Colors { hex, .. }, Value::Text(t)) => *hex = t.clone(),
             _ => {}
         }
     }
-    if let Kind::Stack { children, .. } = &mut n.kind {
-        for c in children {
-            apply_values(c, v);
-        }
+    match &mut n.kind {
+        Kind::Stack { children, .. } => children.iter_mut().for_each(|c| apply_values(c, v)),
+        Kind::Tabs { content, .. } | Kind::Line { control: content, .. } => apply_values(content, v),
+        _ => {}
     }
 }
 
@@ -496,6 +641,7 @@ pub fn find<'a>(n: &'a Node, id: &str) -> Option<&'a Node> {
     }
     match &n.kind {
         Kind::Stack { children, .. } => children.iter().find_map(|c| find(c, id)),
+        Kind::Tabs { content, .. } | Kind::Line { control: content, .. } => find(content, id),
         _ => None,
     }
 }

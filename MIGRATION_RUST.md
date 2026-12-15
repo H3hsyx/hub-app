@@ -24,7 +24,13 @@ ce qui est vérifié, et quelle est la prochaine étape.
 | 6 | Parité visuelle (captures de référence + comparaison automatique), mesures, tests prolongés | à faire |
 | 7 | Publication : script Rust, mise à jour depuis la 1.0.x C#, retour arrière, suppression du code C# | à faire |
 
-**Prochaine étape à effectuer : fin de la phase 4 — fenêtre de réglages d'un widget (onglets Carte, Texte, Options), puis bouton de barre des tâches, changement de DPI / d'écran** (détail en §7).
+**Prochaine étape à effectuer : fin de la phase 4 — bouton de barre des tâches, changement de DPI / d'écran** (détail en §7).
+
+Fait aussi : fenêtre de réglages d'une carte (clic droit > Réglages), onglet « Carte » complet (verre liquide, fond par
+pastille ou code #RRGGBB, transparence, coins, bordure, ombre), appliqué en direct, Annuler / ✕ / Échap remettent tout
+exactement (instantané), Enregistrer sauvegarde ; même taille et même rendu que la vraie fenêtre C# (comparée).
+Les onglets « Texte » (parties définies par chaque widget) et « Options » (vue propre à chaque widget) seront branchés
+avec les widgets en phase 5 : le moteur a déjà les onglets, lignes étiquette/réglage, curseurs avec valeur et couleurs.
 
 Fait depuis : petit moteur de formulaires (`hub-render/ui.rs` : piles, marges, alignements WPF dont le centrage d'un
 élément de largeur fixe, textes avec retour à la ligne, curseurs, cases, listes déroulantes, champs, boutons, zones

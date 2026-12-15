@@ -417,3 +417,25 @@ fn dialogues_comme_wpf() {
         assert!(d.mean < 2.0 && d.visible < 0.05, "{name} : rendu trop différent de WPF : {d:?}");
     }
 }
+
+#[test]
+fn reglages_carte_comme_wpf() {
+    use hub_render::forms;
+    let gpu = Gpu::new(true).unwrap();
+    let mut none = |_: &str, _: Rect| Ok(());
+    let perso = WidgetStyle {
+        liquid_glass: Some(false),
+        background: "#64B5F6".into(),
+        opacity: 0.3,
+        corner_radius: 12.0,
+        border: false,
+        shadow: true,
+    };
+    let results = [
+        ("dialogue-carte", form_matches(&gpu, "dialogue-carte", &forms::widget_settings("Horloge", &WidgetStyle::default()), &mut none)),
+        ("dialogue-carte-perso", form_matches(&gpu, "dialogue-carte-perso", &forms::widget_settings("Horloge", &perso), &mut none)),
+    ];
+    for (name, d) in results {
+        assert!(d.mean < 2.0 && d.visible < 0.05, "{name} : rendu trop différent de WPF : {d:?}");
+    }
+}

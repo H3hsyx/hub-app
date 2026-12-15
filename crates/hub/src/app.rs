@@ -139,6 +139,11 @@ enum FormKind {
     },
     HubSettings,
     Uninstall,
+    /// réglages d'une carte : appliqués en direct, l'instantané remet tout sur « Annuler »
+    WidgetSettings {
+        id: String,
+        snapshot: hub_core::ops::WidgetSnapshot,
+    },
     /// modèle essayé, et places d'avant pour « Annuler »
     Templates {
         selected: Option<usize>,
@@ -1073,6 +1078,11 @@ impl App {
                 )
             }
             FormKind::Uninstall => hub_render::forms::uninstall(hub_sys::uninstall::DELETES_EXE),
+            FormKind::WidgetSettings { id, .. } => {
+                let Some(w) = self.layout.widgets.iter().find(|w| w.id == *id) else { return Ok(()) };
+                let name = hub_core::catalog::find(&w.kind).map_or("Widget", |t| t.name);
+                hub_render::forms::widget_settings(name, &w.style)
+            }
             FormKind::Templates { .. } => hub_render::forms::templates()?,
             FormKind::Update { info, .. } => update_form(info, None, true, true, "Non, plus tard"),
         };
@@ -1129,6 +1139,10 @@ impl App {
         match event {
             Event::None => {}
             Event::Redraw => self.draw_form(i)?,
+            Event::Changed(_) if matches!(self.forms[i].0, FormKind::WidgetSettings { .. }) => {
+                self.apply_card_form(i)?;
+                self.draw_form(i)?;
+            }
             Event::Changed(id) => {
                 if is_settings && id == "quality" {
                     // un niveau de qualité règle d'un coup les curseurs concernés ; on peut ensuite les ajuster
@@ -1147,6 +1161,16 @@ impl App {
             Event::Cancel if matches!(self.forms[i].0, FormKind::Update { .. }) => {
                 self.next_ask = Some(Instant::now() + ASK_AGAIN);
                 self.close_form(i);
+            }
+            Event::Cancel if matches!(self.forms[i].0, FormKind::WidgetSettings { .. }) => {
+                // Annuler, ✕ ou Échap remettent la carte exactement comme avant
+                let FormKind::WidgetSettings { id, snapshot } = &self.forms[i].0 else { return Ok(true) };
+                let (id, snapshot) = (id.clone(), snapshot.clone());
+                self.close_form(i);
+                if let Some(w) = self.layout.widgets.iter_mut().find(|w| w.id == id) {
+                    snapshot.restore(w);
+                }
+                self.refresh_card(&id)?;
             }
             Event::Cancel => {
                 if let FormKind::Templates { before, .. } = &self.forms[i].0 {
@@ -1206,12 +1230,64 @@ impl App {
                     });
                 }
                 FormKind::Update { .. } => {}
+                FormKind::WidgetSettings { .. } => {
+                    self.close_form(i);
+                    self.save();
+                }
             },
             Event::Button("quit") => self.quit(),
             Event::Button("uninstall") => self.open_form(FormKind::Uninstall)?,
             Event::Button(_) => {}
         }
         Ok(true)
+    }
+
+    /// Réglages de carte appliqués en direct sur le vrai widget (comme `WidgetSettingsDialog`).
+    fn apply_card_form(&mut self, i: usize) -> Result<()> {
+        let FormKind::WidgetSettings { id, .. } = &self.forms[i].0 else { return Ok(()) };
+        let id = id.clone();
+        let f = &self.forms[i].1;
+        let Some(w) = self.layout.widgets.iter_mut().find(|w| w.id == id) else { return Ok(()) };
+        let s = &mut w.style;
+        s.liquid_glass = Some(f.flag("glass"));
+        let hex = f.text("background");
+        // couleur en cours de saisie (ex. « #3F ») : on garde la précédente
+        if hub_core::color::parse_color(&hex).is_some() {
+            s.background = hex.trim().to_owned();
+        }
+        s.opacity = f.num("opacity");
+        s.corner_radius = f.num("corners");
+        s.border = f.flag("border");
+        s.shadow = f.flag("shadow");
+        self.refresh_card(&id)
+    }
+
+    /// Redessine une carte après un changement de style (et prépare le verre s'il vient d'être activé).
+    fn refresh_card(&mut self, id: &str) -> Result<()> {
+        self.ensure_backdrop()?;
+        let Some(w) = self.layout.widgets.iter().find(|w| w.id == id).cloned() else { return Ok(()) };
+        let Some(i) = self.cards.iter().position(|c| c.id == id) else { return Ok(()) };
+        let rect = self.cards[i].rect;
+        let Some(bitmap) = self.painter().map(|p| p.render(&w, rect)) else { return Ok(()) };
+        let c = &mut self.cards[i];
+        c.bitmap = bitmap?;
+        c.style = w.style.clone();
+        c.glass = w.style.liquid_glass.unwrap_or(true);
+        self.redraw()
+    }
+
+    /// Verre préparé si des effets avancés et au moins une carte en verre le demandent ; rendu sinon.
+    fn ensure_backdrop(&mut self) -> Result<()> {
+        let wants = self.layout.settings.advanced_graphics && self.layout.widgets.iter().any(|w| w.style.liquid_glass.unwrap_or(true));
+        if !wants {
+            self.backdrop = None;
+        } else if self.backdrop.is_none() {
+            if let (Some(s), Some(gpu)) = (self.screen.as_ref(), self.gpu.as_ref()) {
+                let image = gpu.read(&s.capture)?;
+                self.backdrop = Some(create_backdrop(gpu, &image, s.scale as f64)?);
+            }
+        }
+        Ok(())
     }
 
     /// Valeurs de la fenêtre de réglages recopiées dans le profil (comme à la fermeture de `HubSettingsDialog`).
@@ -1247,16 +1323,7 @@ impl App {
             h.set_button(HookButton::from_setting(&self.layout.settings.gesture_button));
         }
         // effets avancés réactivés : le verre se prépare sur la capture déjà affichée
-        let wants_glass =
-            self.layout.settings.advanced_graphics && self.layout.widgets.iter().any(|w| w.style.liquid_glass.unwrap_or(true));
-        if !wants_glass {
-            self.backdrop = None;
-        } else if self.backdrop.is_none() {
-            if let (Some(s), Some(gpu)) = (self.screen.as_ref(), self.gpu.as_ref()) {
-                let image = gpu.read(&s.capture)?;
-                self.backdrop = Some(create_backdrop(gpu, &image, s.scale as f64)?);
-            }
-        }
+        self.ensure_backdrop()?;
         self.save();
         self.relayout_gliding()
     }
@@ -1366,8 +1433,11 @@ impl App {
                 Some(i) => self.remove(i),
                 None => Ok(()),
             },
-            // shortcut: la fenêtre de réglages d'un widget arrive juste après (suite de la phase 4)
-            Choice::Settings => Ok(()),
+            Choice::Settings => {
+                let Some(w) = self.layout.widgets.iter().find(|w| w.id == id) else { return Ok(()) };
+                let snapshot = hub_core::ops::WidgetSnapshot::take(w);
+                self.open_form(FormKind::WidgetSettings { id: id.to_owned(), snapshot })
+            }
         }
     }
 

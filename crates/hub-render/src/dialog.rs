@@ -73,11 +73,16 @@ pub fn text_box_height() -> f64 {
 }
 
 pub fn draw_text_box(gpu: &Gpu, r: Rect, text: &str, hint: &str, caret: Option<usize>) -> Result<()> {
+    draw_text_box_padded(gpu, r, text, hint, caret, 8.0)
+}
+
+/// Champ de texte avec un rembourrage gauche différent (le champ « #RRGGBB » des couleurs : 6).
+pub fn draw_text_box_padded(gpu: &Gpu, r: Rect, text: &str, hint: &str, caret: Option<usize>, pad_left: f64) -> Result<()> {
     // SAFETY: dessin pendant BeginDraw de l'appelant.
     unsafe {
         gpu.dc.FillRoundedRectangle(&rounded(r, 7.0), &solid(&gpu.dc, c(SURFACE))?);
     }
-    let (x, y) = (r.x + 16.0 + 2.0, r.y + 12.0);
+    let (x, y) = (r.x + 2.0 * pad_left + 2.0, r.y + 12.0);
     if text.is_empty() {
         let lh = line_height(13.0);
         draw_text(gpu, hint, &style(13.0, 400, MUTED), r.x + 10.0, r.y + (r.height - lh) / 2.0, Some(r.width - 20.0))?;

@@ -239,6 +239,17 @@ public class RenderReferenceTests
                 .Select(t => new WidgetInstance { Type = t }).ToList();
             Shot(new TemplatesDialog(owner, widgets, new Size(1920, 1080), _ => { }), "dialogue-modeles");
 
+            // reglages d'un widget, onglet « Carte » (widget d'essai sans parties de texte ni options)
+            foreach (var (name, style) in new[]
+            {
+                ("dialogue-carte", new WidgetStyle()),
+                ("dialogue-carte-perso", new WidgetStyle { LiquidGlass = false, Background = "#64B5F6", Opacity = 0.3, CornerRadius = 12, Border = false, Shadow = true }),
+            })
+            {
+                var host = new WidgetHost(new WidgetInstance { Type = "clock", Style = style }, new BareWidget());
+                Shot(new WidgetSettingsDialog(owner, host, "Horloge"), name);
+            }
+
             // menu du clic droit d'une carte (WidgetHost) : rendu par le modele ContextMenu de Dark.xaml
             foreach (var (name, hover) in new[] { ("menu-carte", -1), ("menu-carte-survol", 1) })
             {
@@ -268,6 +279,16 @@ public class RenderReferenceTests
             }
             owner.Close();
         });
+    }
+
+    /// <summary>Widget minimal : ni parties de texte ni options (seul l'onglet « Carte » s'affiche).</summary>
+    private sealed class BareWidget : IWidget
+    {
+        public FrameworkElement View { get; } = new Grid();
+        public void Resume() { }
+        public void Pause() { }
+        public FrameworkElement? CreateSettingsView() => null;
+        public void ApplyOptions() { }
     }
 
     private static T? FindChild<T>(DependencyObject d) where T : DependencyObject

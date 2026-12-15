@@ -211,3 +211,23 @@ fn relabel(at: &Arranged, origin: &[f64; 2]) -> Arranged {
     out.rects.extend(at.rects.iter().cloned());
     out
 }
+
+/// Couleurs proposées pour le fond d'une carte (`WidgetSettingsDialog.CardColors`).
+pub const CARD_COLORS: [&str; 7] = ["#FFFFFF", "#000000", "#64B5F6", "#81C784", "#FFD54F", "#E57373", "#BA68C8"];
+
+/// `WidgetSettingsDialog`, onglet « Carte » : verre liquide, fond, transparence, coins, bordure, ombre.
+/// Les onglets « Texte » et « Options » viennent avec chaque widget (phase 5).
+pub fn widget_settings(type_name: &str, s: &hub_core::WidgetStyle) -> Form {
+    let card = vstack(vec![
+        line("Verre liquide", check("glass", "", s.liquid_glass.unwrap_or(true))),
+        line("Fond", colors("background", &CARD_COLORS, &s.background)),
+        line("Transparence", slider_value("opacity", 0.0, 1.0, s.opacity, Unit::Percent)),
+        line("Coins", slider_value("corners", 0.0, 40.0, s.corner_radius, Unit::Px)),
+        line("Bordure", check("border", "", s.border)),
+        line("Ombre", check("shadow", "", s.shadow)),
+    ]);
+    Form {
+        title: type_name.into(),
+        body: vstack(vec![tabs(&["Carte"], 0, card).width(400.0).margin(th(-16.0, 0.0, -16.0, 0.0)), ok_cancel("Annuler", "Enregistrer")]),
+    }
+}

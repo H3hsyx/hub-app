@@ -121,6 +121,8 @@ impl FormWindow {
             Kind::Check { checked, .. } => Value::Bool(*checked),
             Kind::Combo { selected, .. } => Value::Choice(*selected),
             Kind::TextBox { text } => Value::Text(text.clone()),
+            Kind::SliderValue { value, .. } => Value::Num(*value),
+            Kind::Colors { hex, .. } => Value::Text(hex.clone()),
             _ => return None,
         })
     }
@@ -277,7 +279,7 @@ impl FormWindow {
                 let p = self.dip(lparam);
                 if let Some(id) = self.slider {
                     let Some(r) = at.get(id) else { return Some(Ok(Event::None)) };
-                    let (min, max) = slider_range(&self.current(), id);
+                    let (min, max, r) = slider_track(&self.current(), id, r);
                     return Some(Ok(self.set(id, Value::Num(slider_value_at(r, min, max, p.x)))));
                 }
                 if let Some(o) = &mut self.dropdown {
@@ -321,6 +323,12 @@ impl FormWindow {
                     return Some(Ok(Event::None));
                 };
                 let node = self.current();
+                // pastille de couleur : sa valeur va dans le champ « #RRGGBB » de son choix de couleur
+                if let Some(k) = hub_render::ui::DOTS.iter().position(|d| *d == id) {
+                    if let Some((cid, palette)) = colors_node(&node) {
+                        return Some(Ok(self.set(cid, Value::Text(palette[k].to_owned()))));
+                    }
+                }
                 let Some(n) = find(&node, id) else { return Some(Ok(Event::None)) };
                 match &n.kind {
                     Kind::Slider { min, max, .. } => {
@@ -331,6 +339,20 @@ impl FormWindow {
                         }
                         let r = at.get(id).unwrap_or_default();
                         self.set(id, Value::Num(slider_value_at(r, *min, *max, p.x)))
+                    }
+                    Kind::SliderValue { .. } => {
+                        self.slider = Some(id);
+                        // SAFETY: la fenêtre garde la souris pendant le glisser.
+                        unsafe {
+                            SetCapture(self.hwnd);
+                        }
+                        let (min, max, r) = slider_track(&node, id, at.get(id).unwrap_or_default());
+                        self.set(id, Value::Num(slider_value_at(r, min, max, p.x)))
+                    }
+                    Kind::Colors { hex, .. } => {
+                        self.state.focus = Some(id);
+                        self.state.caret = Some(hex.chars().count());
+                        Event::Redraw
                     }
                     Kind::Check { checked, .. } => self.set(id, Value::Bool(!checked)),
                     Kind::Combo { items, selected } => {
@@ -379,9 +401,21 @@ impl FormWindow {
     }
 }
 
-fn slider_range(n: &hub_render::ui::Node, id: &str) -> (f64, f64) {
+/// Bornes et piste d'un curseur (celle d'un curseur avec valeur laisse 44 à droite pour le texte).
+fn slider_track(n: &hub_render::ui::Node, id: &str, r: Rect) -> (f64, f64, Rect) {
     match find(n, id).map(|n| &n.kind) {
-        Some(Kind::Slider { min, max, .. }) => (*min, *max),
-        _ => (0.0, 1.0),
+        Some(Kind::Slider { min, max, .. }) => (*min, *max, r),
+        Some(Kind::SliderValue { min, max, .. }) => (*min, *max, Rect { width: r.width - 44.0, ..r }),
+        _ => (0.0, 1.0, r),
+    }
+}
+
+/// Le choix de couleur du formulaire : son identifiant et ses couleurs.
+fn colors_node(n: &hub_render::ui::Node) -> Option<(&'static str, Vec<&'static str>)> {
+    match &n.kind {
+        Kind::Colors { palette, .. } => Some((n.id, palette.clone())),
+        Kind::Stack { children, .. } => children.iter().find_map(colors_node),
+        Kind::Tabs { content, .. } | Kind::Line { control: content, .. } => colors_node(content),
+        _ => None,
     }
 }
