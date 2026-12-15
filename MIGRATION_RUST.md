@@ -18,13 +18,13 @@ ce qui est vérifié, et quelle est la prochaine étape.
 | 0 | Outils, branche, mesures de référence, ce document | ✅ fait (mesures « hub ouvert » encore à faire, voir §6) |
 | 1 | `hub-core` : profil, stockage, géométrie, magnétisme, historique, modèles, animations (calculs), geste, mises à jour (analyse), couleurs, styles de texte, DPAPI | ✅ fait, 70 tests Rust + 2 tests C# de compatibilité |
 | 2 | `hub-sys` : instance unique, démarrage auto, désinstallation, notifications Windows, raccourci global, crochet souris, mise à jour (WinHTTP, SHA-256, remplacement) et **retour arrière automatique** | ✅ fait, 16 tests + 3 tests réels contre GitHub |
-| 3 | Moteur de rendu : effets, courbes d'animation, fenêtre à l'écran (DirectComposition), capture, boucle d'animation | ⏳ presque fini : tout fonctionne et est mesuré (§6) ; reste 2 fuites mémoire à corriger, texte et icônes |
-| 4 | Hub : fenêtre principale, cartes (WidgetHost), mode édition, boîtes de dialogue (thème `Dark.xaml`), bouton de barre des tâches | à faire |
+| 3 | Moteur de rendu : effets, courbes d'animation, fenêtre à l'écran (DirectComposition), capture, boucle d'animation, texte, icônes | ✅ fait, comparé à WPF et mesuré (§6) |
+| 4 | Hub : fenêtre principale, cartes, mode édition, boîtes de dialogue, geste, raccourci, bouton de barre des tâches | ⏳ prochaine étape |
 | 5 | Widgets, un par un (voir §3) | à faire |
 | 6 | Parité visuelle (captures de référence + comparaison automatique), mesures, tests prolongés | à faire |
 | 7 | Publication : script Rust, mise à jour depuis la 1.0.x C#, retour arrière, suppression du code C# | à faire |
 
-**Prochaine étape à effectuer : fin de la phase 3 — mémoire qui monte à chaque ouverture, puis texte et icônes** (détail en §7).
+**Prochaine étape à effectuer : phase 4 — le hub lui-même** (détail en §7).
 
 ---
 
@@ -96,7 +96,9 @@ Légende : ✅ migré et testé · ⏳ en cours · — à faire
 | GlassProgressBar.cs (dessin) | `hub-render/progress.rs` | ✅ 4 scènes, écart moyen ≤ 0,02/255 ; clic/glisser en phase 4 |
 | HubWindow.cs (fond flouté + assombri) | `hub-render/background.rs` | ✅ écart max 3/255 ; reste de HubWindow en phase 4 |
 | HubMotion.cs, GlassMotion.cs (courbes, durées) | `hub-core/motion.rs` | ✅ formules WPF (Cubic, Quadratic, Elastic) ; boutons de verre en phase 4 |
-| WidgetHost.cs, TaskbarButton.cs, Dialogs.cs, Dark.xaml, Gestures/GestureController.cs | — | phase 4 |
+| Icons.cs (tracés, `Stretch.Uniform`, trait 1,6 arrondi) | `hub-core/icons.rs`, `hub-render/icons.rs` | ✅ 30 icônes, 24 et 16 px |
+| Texte des widgets (TextBlock, TextTrimming) | `hub-render/text.rs` (DirectWrite) | ✅ 7 cas : tailles 11 à 64, épaisseurs 300 à 700, italique, souligné, couleur, opacité, « … », Consolas |
+| WidgetHost.cs, TaskbarButton.cs, Dialogs.cs, Dark.xaml, Gestures/GestureController.cs, TextParts.cs (application aux éléments), boutons de verre (GlassMotion.Button) | — | phase 4 |
 
 Ce que fait le C# aujourd'hui (à reproduire fidèlement) :
 - **Fond du hub** : capture de l'écran, puis flou (`BlurEffect`, rayon réglable 0–100, animé à l'ouverture) et assombrissement (`Dim`).
@@ -241,7 +243,21 @@ Problèmes relevés par ces mesures, et ce qui en est ressorti (`examples/memoir
 
 ---
 
-## 7. Prochaine étape détaillée (fin de phase 3)
+## 7. Prochaine étape détaillée (phase 4)
+
+1. Crate `hub` (l'exécutable `Hub.exe`, `windows_subsystem = "windows"`, manifeste DPI par écran) : démarrage comme
+   `App.xaml.cs` (retour arrière `rollback::on_start`, instance unique, premier lancement, démarrage auto, notifications,
+   vérification des mises à jour 15 s puis toutes les 24 h, mémoire rendue après fermeture).
+2. Raccourci global (`hotkey::parse` + `RegisterHotKey`) et geste (`mouse_hook` + `gesture::GestureRecognizer`, aperçu
+   du fond pendant le glissé, rejeu du clic sinon) ; créer l'appareil graphique dès l'appui du geste.
+3. Fenêtre du hub : fond, cartes de verre aux places du profil, apparition, parallaxe, fermeture (clic dans le vide, Échap),
+   boutons ronds en haut à droite (modifier, ajouter, modèles, réglages, fermer).
+4. Mode édition : déplacer / redimensionner avec magnétisme et guides, annuler / rétablir, dupliquer, mettre devant, retirer.
+5. Boîtes de dialogue sombres (`Dark.xaml`, `Dialogs.cs`) : réglages du hub, réglages d'un widget, ajout de widget,
+   modèles, mise à jour, désinstallation — chacune avec image de référence C#.
+6. Widgets ensuite (phase 5), un par un ; d'ici là une carte vide affiche le nom du widget (jamais publié dans cet état).
+
+## Ancienne étape (fin de phase 3, faite)
 
 Fait : fenêtre plein écran DirectComposition (`surface.rs`), capture (`capture.rs`), boucle d'animation qui ne dessine
 que pendant une animation, appareil graphique gardé 30 s après fermeture puis rendu (`Drop` de `Gpu` qui vide les
@@ -263,6 +279,16 @@ Anciennes consignes :
 5. Texte (DirectWrite, « Segoe UI Variable Text ») et icônes (`Icons.cs`) avec leurs images de référence C#.
 
 ## Phase 3 — notes
+
+- Icônes : la règle de placement de WPF (`Stretch.Uniform` d'un `Path`) a été mesurée contre la référence : le tracé
+  remplit le carré moins l'épaisseur du trait, centré. Direct2D ignore les figures « creuses » dans le calcul des bornes :
+  les figures sont déclarées pleines (sans effet sur le trait).
+- Texte et traits fins : faits uniquement de bords, leur écart brut est dominé par l'anticrénelage (WPF rastérise les glyphes
+  et les traits avec son propre code). Critère propre à ces éléments : écart moyen < 2/255 et moins de 5 % de pixels
+  au-delà de 8/255 **après un lissage 3×3** (`compare::diff_smoothed`), plus un contrôle à l'œil sur les planches
+  agrandies `target/parity/*.comparaison.png` (exemple `comparer`) : formes, positions, épaisseurs et soulignement identiques.
+  Résultats bruts : icônes moyen 1,1-1,2/255 (max 44) ; texte moyen 0,13-1,45/255, max 255 sur quelques pixels du gras italique.
+  Les réglages DirectWrite par défaut sont les plus proches de WPF (18 combinaisons gamma/contraste/mode essayées).
 
 - Images de référence : `tests/Hub.Tests/RenderReferenceTests.cs` rend hors écran, avec le vrai code WPF, un faux bureau
   (aucune donnée personnelle) puis chaque élément ; `crates/hub-render/tests/parity.rs` rend les mêmes scènes en Rust
@@ -341,6 +367,7 @@ Anciennes consignes de la phase 3 :
 | 2026-12-15 | `cargo test` (hub-core + hub-sys + hub-render) | 103 réussis, 0 échec |
 | 2026-12-15 | `cargo test -p hub-render --test parity -- --nocapture` | parité WPF : verre dépoli max 2/255 ; 6 cartes moyen ≤ 0,18/255 (≤ 0,33 % de pixels > 8/255) ; progression ≤ 0,02/255 ; fond max 3/255 ; idem sur carte graphique |
 | 2026-12-15 | `dotnet test` | 366 réussis |
+| 2026-12-15 | `cargo test` + parité icônes et texte | 108 réussis ; 30 icônes (24 et 16 px) et 7 textes conformes au critère des traits fins |
 | 2026-12-15 | `examples/vitrine.rs` à l'écran, 3 ouvertures | fonctionne : animation fluide, 0 % de processeur immobile ; mesures en §6 |
 
 Non exécutés (volontairement, ils modifieraient le PC réel) : écriture du démarrage auto dans le vrai registre,

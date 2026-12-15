@@ -5,7 +5,7 @@ use hub_core::color::Color;
 use hub_core::primitives::{pt, rect};
 use hub_core::theme::GlassTheme;
 use hub_core::{HubSettings, Point, Rect, WidgetStyle};
-use hub_render::compare::{diff, diff_image, Diff};
+use hub_render::compare::{diff, diff_image, diff_smoothed, Diff};
 use hub_render::glass::{create_backdrop, create_backdrop_with, draw_card, Card};
 use hub_render::image::{load_png, save_png};
 use hub_render::progress::{draw_progress, Progress};
@@ -31,6 +31,16 @@ fn report(name: &str, actual: &Image, expected: &Image) -> Diff {
     let _ = save_png(actual, &out_dir().join(format!("{name}.rust.png")));
     let _ = save_png(&diff_image(actual, expected), &out_dir().join(format!("{name}.ecart.png")));
     println!("{name:<24} écart max {:>3}, moyen {:>6.3}, pixels visibles {:>6.3} %", d.max, d.mean, d.visible * 100.0);
+    d
+}
+
+/// Traits fins et texte : écart brut affiché, validation sur l'écart après lissage 3×3 (voir `diff_smoothed`).
+/// Critère propre à ces éléments, faits uniquement de bords : écart moyen lissé < 2/255 et moins de 5 % des pixels
+/// au-delà de 8/255 après lissage. Les planches `*.comparaison.png` (exemple `comparer`) servent au contrôle à l'œil.
+fn report_fine(name: &str, actual: &Image, expected: &Image) -> Diff {
+    report(name, actual, expected);
+    let d = diff_smoothed(actual, expected).unwrap();
+    println!("{:<24} après lissage : écart max {:>3}, moyen {:>6.3}, pixels visibles {:>6.3} %", "", d.max, d.mean, d.visible * 100.0);
     d
 }
 
@@ -160,5 +170,87 @@ fn fond_du_hub_comme_wpf() {
             .unwrap();
         let d = report(name, &actual, &expected);
         assert!(d.mean < 2.0 && d.visible < 0.02, "{name} : rendu trop différent de WPF : {d:?}");
+    }
+}
+
+const ICONS: [&str; 30] = [
+    "clock",
+    "music",
+    "apps",
+    "bell",
+    "pc",
+    "sun",
+    "timer",
+    "calendar",
+    "note",
+    "globe",
+    "video",
+    "live",
+    "volume",
+    "mute",
+    "lock",
+    "moon",
+    "camera",
+    "layout",
+    "move",
+    "search",
+    "plus",
+    "gear",
+    "close",
+    "prev",
+    "next",
+    "play",
+    "pause",
+    "reset",
+    "chevronLeft",
+    "chevronRight",
+];
+
+#[test]
+fn icones_comme_wpf() {
+    let gpu = Gpu::new(true).unwrap();
+    for (name, size, cell) in [("icones-24", 24.0, 32.0), ("icones-16", 16.0, 24.0)] {
+        let expected = reference(name);
+        let actual = gpu
+            .render(expected.width, expected.height, |_| {
+                for (i, icon) in ICONS.iter().enumerate() {
+                    let (x, y) = ((i % 10) as f64 * cell + (cell - size) / 2.0, (i / 10) as f64 * cell + (cell - size) / 2.0);
+                    hub_render::icons::draw_icon(&gpu, icon, x, y, size, None)?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        let d = report_fine(name, &actual, &expected);
+        assert!(d.mean < 2.0 && d.visible < 0.05, "{name} : rendu trop différent de WPF : {d:?}");
+    }
+}
+
+/// nom, texte, polices, taille, épaisseur, italique, souligné, couleur, opacité, largeur maximale
+type TextScene = (&'static str, &'static str, &'static [&'static str], f64, u16, bool, bool, Color, f64, Option<f64>);
+
+#[test]
+fn texte_comme_wpf() {
+    use hub_render::text::{draw_text, TextStyle};
+    const UI: &[&str] = &["Segoe UI Variable Text", "Segoe UI"];
+    let gpu = Gpu::new(true).unwrap();
+    #[rustfmt::skip]
+    let scenes: [TextScene; 7] = [
+        ("texte-corps", "Météo à Brest — 14 °C, nuageux", UI, 14.0, 400, false, false, Color::WHITE, 1.0, None),
+        ("texte-titre", "SPOTIFY", UI, 13.0, 600, false, false, Color::WHITE, 1.0, None),
+        ("texte-heure", "14:37", UI, 64.0, 300, false, false, Color::WHITE, 1.0, None),
+        ("texte-petit", "Mis à jour il y a 5 min", UI, 11.0, 400, false, false, Color::WHITE, 0.7, None),
+        ("texte-style", "Notes importantes", UI, 18.0, 700, true, true, Color::rgb(0xFF, 0xD5, 0x4F), 1.0, None),
+        ("texte-coupe", "Un titre de vidéo beaucoup trop long pour la carte", UI, 13.0, 400, false, false, Color::WHITE, 1.0, Some(180.0)),
+        ("texte-consolas", "Consolas 0123 {}[]", &["Consolas"], 14.0, 400, false, false, Color::rgb(0x3F, 0xA9, 0xF5), 1.0, None),
+    ];
+    let mut results = Vec::new();
+    for (name, text, fonts, size, weight, italic, underline, color, opacity, width) in scenes {
+        let expected = reference(name);
+        let style = TextStyle { fonts, size, weight, italic, underline, color, opacity };
+        let actual = gpu.render(expected.width, expected.height, |_| draw_text(&gpu, text, &style, 8.0, 8.0, width)).unwrap();
+        results.push((name, report_fine(name, &actual, &expected)));
+    }
+    for (name, d) in results {
+        assert!(d.mean < 2.0 && d.visible < 0.05, "{name} : rendu trop différent de WPF : {d:?}");
     }
 }

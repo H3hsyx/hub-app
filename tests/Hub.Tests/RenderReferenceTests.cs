@@ -110,6 +110,36 @@ public class RenderReferenceTests
                 Save(bmp, name);
             }
 
+            // icones : planche de toutes les icones, 10 par ligne, cases de 32 (taille 24) ou 24 (taille 16)
+            foreach (var (name, size, cell) in new[] { ("icones-24", 24.0, 32.0), ("icones-16", 16.0, 24.0) })
+            {
+                var canvas = new Canvas { Background = Brushes.Transparent, Width = 10 * cell, Height = 3 * cell };
+                for (var i = 0; i < IconNames.Length; i++)
+                {
+                    var icon = Hub.Widgets.Icons.Shape(IconNames[i], size);
+                    Canvas.SetLeft(icon, i % 10 * cell + (cell - size) / 2);
+                    Canvas.SetTop(icon, i / 10 * cell + (cell - size) / 2);
+                    canvas.Children.Add(icon);
+                }
+                RenderElement(canvas, new Size(10 * cell, 3 * cell), name);
+            }
+
+            foreach (var t in TextScenes)
+            {
+                var tb = new TextBlock
+                {
+                    Text = t.Upper ? t.Text.ToUpper(System.Globalization.CultureInfo.CurrentCulture) : t.Text,
+                    FontFamily = new FontFamily(t.Font), FontSize = t.Size, FontWeight = FontWeight.FromOpenTypeWeight(t.Weight),
+                    FontStyle = t.Italic ? FontStyles.Italic : FontStyles.Normal,
+                    TextDecorations = t.Underline ? TextDecorations.Underline : null,
+                    Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(t.Color)), Opacity = t.Opacity,
+                    TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(8),
+                    HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+                };
+                if (t.Width > 0) tb.Width = t.Width;
+                RenderElement(new Grid { Background = Brushes.Transparent, Children = { tb } }, new Size(440, 100), t.Name);
+            }
+
             foreach (var (name, progress, accent, advanced) in ProgressScenes)
             {
                 var bar = new GlassProgressBar { Width = 300, Height = 20, Margin = new Thickness(Margin) };
@@ -126,6 +156,33 @@ public class RenderReferenceTests
             }
         });
     }
+
+    private static void RenderElement(FrameworkElement root, Size size, string name)
+    {
+        root.Measure(size);
+        root.Arrange(new Rect(size));
+        root.UpdateLayout();
+        var bmp = new RenderTargetBitmap((int)size.Width, (int)size.Height, 96, 96, PixelFormats.Pbgra32);
+        bmp.Render(root);
+        Save(bmp, name);
+    }
+
+    internal static readonly string[] IconNames =
+    {
+        "clock", "music", "apps", "bell", "pc", "sun", "timer", "calendar", "note", "globe", "video", "live", "volume", "mute", "lock",
+        "moon", "camera", "layout", "move", "search", "plus", "gear", "close", "prev", "next", "play", "pause", "reset", "chevronLeft", "chevronRight",
+    };
+
+    internal static readonly (string Name, string Text, string Font, double Size, int Weight, bool Italic, bool Underline, bool Upper, string Color, double Opacity, double Width)[] TextScenes =
+    {
+        ("texte-corps", "Météo à Brest — 14 °C, nuageux", "Segoe UI Variable Text, Segoe UI", 14, 400, false, false, false, "#FFFFFF", 1, 0),
+        ("texte-titre", "Spotify", "Segoe UI Variable Text, Segoe UI", 13, 600, false, false, true, "#FFFFFF", 1, 0),
+        ("texte-heure", "14:37", "Segoe UI Variable Text, Segoe UI", 64, 300, false, false, false, "#FFFFFF", 1, 0),
+        ("texte-petit", "Mis à jour il y a 5 min", "Segoe UI Variable Text, Segoe UI", 11, 400, false, false, false, "#FFFFFF", 0.7, 0),
+        ("texte-style", "Notes importantes", "Segoe UI Variable Text, Segoe UI", 18, 700, true, true, false, "#FFD54F", 1, 0),
+        ("texte-coupe", "Un titre de vidéo beaucoup trop long pour la carte", "Segoe UI Variable Text, Segoe UI", 13, 400, false, false, false, "#FFFFFF", 1, 180),
+        ("texte-consolas", "Consolas 0123 {}[]", "Consolas", 14, 400, false, false, false, "#3FA9F5", 1, 0),
+    };
 
     internal static readonly (string Name, double Progress, Color? Accent, bool Advanced)[] ProgressScenes =
     {

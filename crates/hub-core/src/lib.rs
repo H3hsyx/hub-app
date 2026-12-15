@@ -5,6 +5,7 @@ pub mod color;
 pub mod geometry;
 pub mod gesture;
 pub mod history;
+pub mod icons;
 pub mod layout;
 mod lenient;
 pub mod motion;

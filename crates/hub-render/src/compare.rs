@@ -45,3 +45,38 @@ pub fn diff_image(a: &Image, b: &Image) -> Image {
     }
     out
 }
+
+/// Écart après un très léger flou 3×3 des deux images : ignore les différences d'anticrénelage d'un pixel
+/// (invisibles à distance normale) mais garde les vraies différences de forme ou de position.
+/// Utile pour les traits fins et le texte, où chaque pixel est un bord.
+pub fn diff_smoothed(a: &Image, b: &Image) -> Option<Diff> {
+    diff(&box3(a), &box3(b))
+}
+
+fn box3(img: &Image) -> Image {
+    let (w, h) = (img.width as i64, img.height as i64);
+    let mut out = Image::new(img.width, img.height);
+    for y in 0..h {
+        for x in 0..w {
+            let mut sum = [0u32; 4];
+            let mut n = 0;
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    let (sx, sy) = (x + dx, y + dy);
+                    if sx >= 0 && sy >= 0 && sx < w && sy < h {
+                        let p = img.pixel(sx as u32, sy as u32);
+                        for c in 0..4 {
+                            sum[c] += p[c] as u32;
+                        }
+                        n += 1;
+                    }
+                }
+            }
+            let o = ((y * w + x) * 4) as usize;
+            for c in 0..4 {
+                out.pixels[o + c] = ((sum[c] + n / 2) / n) as u8;
+            }
+        }
+    }
+    out
+}
