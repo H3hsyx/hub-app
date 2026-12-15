@@ -19,12 +19,12 @@ ce qui est vérifié, et quelle est la prochaine étape.
 | 1 | `hub-core` : profil, stockage, géométrie, magnétisme, historique, modèles, animations (calculs), geste, mises à jour (analyse), couleurs, styles de texte, DPAPI | ✅ fait, 70 tests Rust + 2 tests C# de compatibilité |
 | 2 | `hub-sys` : instance unique, démarrage auto, désinstallation, notifications Windows, raccourci global, crochet souris, mise à jour (WinHTTP, SHA-256, remplacement) et **retour arrière automatique** | ✅ fait, 16 tests + 3 tests réels contre GitHub |
 | 3 | Moteur de rendu : effets, courbes d'animation, fenêtre à l'écran (DirectComposition), capture, boucle d'animation, texte, icônes | ✅ fait, comparé à WPF et mesuré (§6) |
-| 4 | Hub : fenêtre principale, cartes, mode édition, boîtes de dialogue, geste, raccourci, bouton de barre des tâches | ⏳ prochaine étape |
+| 4 | Hub : fenêtre principale, cartes, mode édition, boîtes de dialogue, geste, raccourci, bouton de barre des tâches | ⏳ en cours : `Hub.exe` démarre, s'ouvre (raccourci, geste avec aperçu), cartes, fermeture ; reste édition, dialogues, menu des cartes, bouton de barre des tâches, mises à jour à l'écran |
 | 5 | Widgets, un par un (voir §3) | à faire |
 | 6 | Parité visuelle (captures de référence + comparaison automatique), mesures, tests prolongés | à faire |
 | 7 | Publication : script Rust, mise à jour depuis la 1.0.x C#, retour arrière, suppression du code C# | à faire |
 
-**Prochaine étape à effectuer : phase 4 — le hub lui-même** (détail en §7).
+**Prochaine étape à effectuer : suite de la phase 4 — mode édition puis boîtes de dialogue** (détail en §7).
 
 ---
 
@@ -37,7 +37,7 @@ crates/
   hub-sys/                 Windows : mutex, registre, raccourcis, crochet souris, notifications, mise à jour, retour arrière (fait)
   hub-render/               D3D11 + D2D1.1 (effets) + WIC : verre, flou, réfraction, fond, progression (fait) ; DirectComposition + DirectWrite (à venir)
   hub-widgets/  (phase 5)  un module par widget ; partie « données » testée séparément du dessin
-  hub/          (phase 4)  l'exécutable Hub.exe : boucle de messages, fenêtre du hub, mode édition, dialogues
+  hub/                     l'exécutable Hub.exe (0,66 Mo) : démarrage, raccourci, geste, fenêtre du hub (en cours)
 src/Hub/ (C#)              conservé jusqu'à la validation complète, puis supprimé (phase 7)
 ```
 
@@ -71,8 +71,9 @@ Légende : ✅ migré et testé · ⏳ en cours · — à faire
 | TextStyle.cs | `hub-core/text_style.rs`, `color.rs` | ✅ (parseur de couleurs équivalent à `ColorConverter` WPF : hex, `sc#`, 141 noms) |
 | UpdateInfo.cs | `hub-core/update.rs` | ✅ |
 | Secret.cs | `hub-core/secret.rs` | ✅ DPAPI, compatible .NET dans les deux sens (testé) |
-| IWidget.cs (WidgetShape) | `hub-core/shape.rs` | ✅ ; les interfaces de widget viendront en phase 4 |
-| WidgetRegistry.cs | — | phase 4 |
+| IWidget.cs (WidgetShape) | `hub-core/shape.rs` | ✅ ; les interfaces de widget viendront en phase 5 |
+| Widgets/WidgetCatalog.cs (noms, tailles, icônes) | `hub-core/catalog.rs` | ✅ ; les fabriques de widgets en phase 5 |
+| WidgetRegistry.cs | `hub-core/catalog.rs::find` | ✅ type inconnu ignoré à l'affichage, gardé dans le profil |
 
 ### Système (`src/Hub/Interop`) — phase 2
 | Fichier C# | Rust | État |
@@ -98,7 +99,11 @@ Légende : ✅ migré et testé · ⏳ en cours · — à faire
 | HubMotion.cs, GlassMotion.cs (courbes, durées) | `hub-core/motion.rs` | ✅ formules WPF (Cubic, Quadratic, Elastic) ; boutons de verre en phase 4 |
 | Icons.cs (tracés, `Stretch.Uniform`, trait 1,6 arrondi) | `hub-core/icons.rs`, `hub-render/icons.rs` | ✅ 30 icônes, 24 et 16 px |
 | Texte des widgets (TextBlock, TextTrimming) | `hub-render/text.rs` (DirectWrite) | ✅ 7 cas : tailles 11 à 64, épaisseurs 300 à 700, italique, souligné, couleur, opacité, « … », Consolas |
-| WidgetHost.cs, TaskbarButton.cs, Dialogs.cs, Dark.xaml, Gestures/GestureController.cs, TextParts.cs (application aux éléments), boutons de verre (GlassMotion.Button) | — | phase 4 |
+| WidgetHost.cs (carte sans verre : fond, contour, ombre portée) | `hub-render/glass.rs::draw_plain_card` | ✅ 3 scènes, écart moyen ≤ 0,35/255 |
+| App.xaml.cs (démarrage, instance, premier lancement, journal d'erreurs) | `hub/main.rs`, `hub/app.rs` | ✅ ; vérification des mises à jour avec sa fenêtre : à faire |
+| Gestures/GestureController.cs | `hub/app.rs` (crochet, aperçu, rejeu) | ✅ appareil graphique démarré dès l'appui |
+| HubWindow.cs : ouverture, fermeture, fond, cartes, apparition, parallaxe, boutons ronds, Échap, clic dans le vide | `hub/app.rs`, `hub/view.rs` | ✅ ; édition, ajout, modèles, réglages, annuler : à faire |
+| WidgetHost.cs (déplacer, redimensionner, menu clic droit, reflet sous la souris), TaskbarButton.cs, Dialogs.cs, Dark.xaml, TextParts.cs (application), boutons de verre (GlassMotion.Button) | — | phase 4 (suite) |
 
 Ce que fait le C# aujourd'hui (à reproduire fidèlement) :
 - **Fond du hub** : capture de l'écran, puis flou (`BlurEffect`, rayon réglable 0–100, animé à l'ouverture) et assombrissement (`Dim`).
@@ -243,7 +248,25 @@ Problèmes relevés par ces mesures, et ce qui en est ressorti (`examples/memoir
 
 ---
 
-## 7. Prochaine étape détaillée (phase 4)
+## 7. Prochaine étape détaillée (suite de la phase 4)
+
+Fait : crate `hub` (`Hub.exe`, 0,66 Mo). Garde de développement : sans `--essai` l'exe affiche un message et s'arrête ;
+en mode essai il travaille sur une copie du profil (`%TEMP%\hub-essai\layout.json`, recopiée à chaque lancement),
+mutex `Local\Hub.Essai`, raccourci Win+Alt+J, sans démarrage auto, notifications ni mises à jour : il tourne à côté du hub C#.
+Attention : pendant qu'il tourne, c'est son crochet souris qui reçoit le geste du clic du milieu (installé en dernier).
+Mesure à vide (hub jamais ouvert) : 1,7 Mo privés, 0,9 Mo de travail, 5 fils.
+
+À faire, dans l'ordre :
+1. Reflet sous la souris (animé 135/220 ms) : cartes redessinées seules quand la souris les survole.
+2. Mode édition (bouton « déplacer », touche E) : déplacer / redimensionner (poignée), magnétisme et guides, contour de
+   chevauchement, croix pour retirer, barre « Annuler / Rétablir / Terminer », Ctrl+Z / Ctrl+Y, sauvegarde après chaque
+   changement, glissement animé.
+3. Menu clic droit des cartes (Réglages, Dupliquer, Mettre devant, Retirer).
+4. Boîtes de dialogue sombres (`Dark.xaml`, `Dialogs.cs`) avec références C# : réglages du hub, réglages d'un widget,
+   ajout de widget, modèles, mise à jour (+ vérification 15 s puis 24 h), désinstallation.
+5. Bouton de la barre des tâches (option), DPI qui change, écran retiré.
+
+## Étape précédente (début de phase 4)
 
 1. Crate `hub` (l'exécutable `Hub.exe`, `windows_subsystem = "windows"`, manifeste DPI par écran) : démarrage comme
    `App.xaml.cs` (retour arrière `rollback::on_start`, instance unique, premier lancement, démarrage auto, notifications,
@@ -368,6 +391,8 @@ Anciennes consignes de la phase 3 :
 | 2026-12-15 | `cargo test -p hub-render --test parity -- --nocapture` | parité WPF : verre dépoli max 2/255 ; 6 cartes moyen ≤ 0,18/255 (≤ 0,33 % de pixels > 8/255) ; progression ≤ 0,02/255 ; fond max 3/255 ; idem sur carte graphique |
 | 2026-12-15 | `dotnet test` | 366 réussis |
 | 2026-12-15 | `cargo test` + parité icônes et texte | 108 réussis ; 30 icônes (24 et 16 px) et 7 textes conformes au critère des traits fins |
+| 2026-12-15 | `cargo test` | 112 réussis (dont catalogue et cartes sans verre) |
+| 2026-12-15 | `Hub.exe --essai` lancé 13 s puis arrêté | démarre, reste en attente : 1,7 Mo privés ; 78 ms de processeur en 10 s (souris bougée pendant la mesure ? à remesurer sans toucher) |
 | 2026-12-15 | `examples/vitrine.rs` à l'écran, 3 ouvertures | fonctionne : animation fluide, 0 % de processeur immobile ; mesures en §6 |
 
 Non exécutés (volontairement, ils modifieraient le PC réel) : écriture du démarrage auto dans le vrai registre,

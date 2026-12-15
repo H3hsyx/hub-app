@@ -1,6 +1,7 @@
 //! Logique pure du Hub, portée depuis `src/Hub/Core` (C#) sans changer de comportement.
 //! Aucune dépendance à l'interface : tout est testé par `cargo test`.
 
+pub mod catalog;
 pub mod color;
 pub mod geometry;
 pub mod gesture;

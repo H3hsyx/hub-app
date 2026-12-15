@@ -1,0 +1,88 @@
+//! Hub.exe — démarrage de l'application, porté de `App.xaml.cs`.
+//!
+//! Version de développement : elle ne démarre qu'avec `--essai`. Dans ce mode elle travaille sur une copie du profil
+//! (dossier temporaire), ne touche ni au démarrage avec Windows ni aux mises à jour, et s'ouvre avec Win+Alt+J :
+//! elle peut tourner à côté du hub C# sans jamais modifier les données de l'utilisateur.
+
+#![windows_subsystem = "windows"]
+
+mod app;
+mod view;
+
+use hub_core::LayoutStore;
+use hub_sys::instance::{SingleInstance, TRIES_AFTER_UPDATE};
+use hub_sys::updater::UPDATED_ARGUMENT;
+use std::path::PathBuf;
+use windows::core::HSTRING;
+use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
+use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONINFORMATION, MB_OK};
+
+/// Réglages qui changent entre le vrai hub et le mode essai.
+pub struct Config {
+    pub layout_path: PathBuf,
+    pub mutex_name: &'static str,
+    /// remplace le raccourci du profil (mode essai : ne pas prendre celui du hub C#)
+    pub hotkey_override: Option<&'static str>,
+    /// démarrage avec Windows, notifications, mises à jour, premier lancement
+    pub touches_system: bool,
+}
+
+pub fn message(title: &str, text: &str) {
+    // SAFETY: boîte de message standard.
+    unsafe { MessageBoxW(None, &HSTRING::from(text), &HSTRING::from(title), MB_OK | MB_ICONINFORMATION) };
+}
+
+/// Erreur imprévue : notée dans `erreurs.log` (jamais de secret : seulement le message de la panique).
+pub fn log_error(dir: &std::path::Path, what: &str) {
+    use std::io::Write;
+    let _ = std::fs::create_dir_all(dir);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("erreurs.log")) {
+        let _ = writeln!(f, "{:?} {what}\n", std::time::SystemTime::now());
+    }
+}
+
+fn essai_config() -> Config {
+    let dir = std::env::temp_dir().join("hub-essai");
+    let _ = std::fs::create_dir_all(&dir);
+    let copy = dir.join("layout.json");
+    // copie fraîche du vrai profil à chaque lancement : le vrai fichier n'est jamais ouvert en écriture
+    if let Some(real) = LayoutStore::default_path().filter(|p| p.exists()) {
+        let _ = std::fs::copy(real, &copy);
+    }
+    Config { layout_path: copy, mutex_name: r"Local\Hub.Essai", hotkey_override: Some("Win+Alt+J"), touches_system: false }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let updated = args.iter().any(|a| a == UPDATED_ARGUMENT);
+    if !args.iter().any(|a| a == "--essai") {
+        // shortcut: version de développement, retirer cette garde quand la migration sera validée (phase 7)
+        message(
+            "Hub (version Rust en développement)",
+            "Cette version n'est pas encore prête. Lance-la avec --essai pour la tester sans toucher à ton hub.",
+        );
+        return;
+    }
+    let config = essai_config();
+    // SAFETY: réglage du processus avant toute fenêtre.
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+    if config.touches_system {
+        if let Ok(exe) = std::env::current_exe() {
+            if hub_sys::rollback::on_start(&exe, updated) == hub_sys::rollback::Decision::Rollback {
+                return; // l'ancienne version a été remise et relancée
+            }
+        }
+    }
+    // après une mise à jour, l'ancien hub est en train de se fermer : on attend qu'il libère sa place
+    let Some(_instance) = SingleInstance::acquire_named(config.mutex_name, if updated { TRIES_AFTER_UPDATE } else { 1 }) else {
+        return; // déjà lancé
+    };
+    let log_dir = config.layout_path.parent().map(PathBuf::from).unwrap_or_default();
+    let dir = log_dir.clone();
+    std::panic::set_hook(Box::new(move |info| log_error(&dir, &info.to_string())));
+    if let Err(e) = app::run(config) {
+        log_error(&log_dir, &format!("arrêt : {e}"));
+    }
+}

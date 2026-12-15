@@ -56,6 +56,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub"
+version = "1.0.3"
+dependencies = [
+ "hub-core",
+ "hub-render",
+ "hub-sys",
+ "windows",
+ "windows-numerics",
+]
+
+[[package]]
 name = "hub-core"
 version = "1.0.3"
 dependencies = [

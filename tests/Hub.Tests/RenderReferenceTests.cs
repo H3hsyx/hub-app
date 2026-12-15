@@ -110,6 +110,22 @@ public class RenderReferenceTests
                 Save(bmp, name);
             }
 
+            // cartes sans verre liquide (WidgetHost.ApplyStyle) : fond, contour, ombre portee WPF
+            foreach (var (name, style) in PlainScenes)
+            {
+                var color = TextStyleResolver.ParseColor(style.Background) ?? Colors.White;
+                var card = new Border
+                {
+                    Width = 360, Height = 220, Margin = new Thickness(32),
+                    Background = new SolidColorBrush(color) { Opacity = Math.Clamp(style.Opacity, 0, 1) },
+                    BorderBrush = new SolidColorBrush(Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF)),
+                    BorderThickness = new Thickness(style.Border ? 1 : 0),
+                    CornerRadius = new CornerRadius(Math.Max(0, style.CornerRadius)),
+                    Effect = style.Shadow ? new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 24, ShadowDepth = 6, Opacity = 0.45 } : null,
+                };
+                RenderElement(new Grid { Background = Brushes.Transparent, Children = { card } }, new Size(424, 284), name);
+            }
+
             // icones : planche de toutes les icones, 10 par ligne, cases de 32 (taille 24) ou 24 (taille 16)
             foreach (var (name, size, cell) in new[] { ("icones-24", 24.0, 32.0), ("icones-16", 16.0, 24.0) })
             {
@@ -166,6 +182,13 @@ public class RenderReferenceTests
         bmp.Render(root);
         Save(bmp, name);
     }
+
+    internal static readonly (string Name, WidgetStyle Style)[] PlainScenes =
+    {
+        ("carte-simple", new WidgetStyle { LiquidGlass = false }),
+        ("carte-simple-ombre", new WidgetStyle { LiquidGlass = false, Background = "#3FA9F5", Opacity = 0.6, CornerRadius = 12, Border = false, Shadow = true }),
+        ("carte-simple-carree", new WidgetStyle { LiquidGlass = false, Background = "#80FF5A5A", Opacity = 1, CornerRadius = 0, Border = true, Shadow = true }),
+    };
 
     internal static readonly string[] IconNames =
     {

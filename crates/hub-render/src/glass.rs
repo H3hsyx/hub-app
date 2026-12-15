@@ -420,3 +420,60 @@ fn glint(gpu: &Gpu, r: Rect, radius: f64, origin: Point, size: (f64, f64), opaci
     unsafe { gpu.dc.DrawRoundedRectangle(&rounded(r, radius), &light, thickness, None) };
     Ok(())
 }
+
+// ---------------------------------------------------------------------------------------------
+// Carte sans verre liquide (WidgetHost.ApplyStyle) : Border WPF + DropShadowEffect
+// ---------------------------------------------------------------------------------------------
+
+/// Écart type du `DropShadowEffect` (BlurRadius 24) : même rapport rayon / écart type que le flou mesuré.
+const SHADOW_SIGMA: f32 = 24.0 * BLUR_SIGMA_PER_RADIUS;
+
+pub fn draw_plain_card(gpu: &Gpu, b: Rect, s: &WidgetStyle) -> Result<()> {
+    let dc = &gpu.dc;
+    let c = parse_color(&s.background).unwrap_or(Color::WHITE); // couleur en cours de saisie : blanc
+    let radius = s.corner_radius.max(0.0);
+    let body = |dc: &ID2D1DeviceContext| -> Result<()> {
+        // SAFETY: dessin pendant BeginDraw (cible ou liste de commandes).
+        unsafe {
+            let fill = solid(dc, rgba(c.a, c.r, c.g, c.b))?;
+            fill.SetOpacity(s.opacity.clamp(0.0, 1.0) as f32);
+            if s.border {
+                // Border WPF : fond à l'intérieur du contour, contour centré sur un rectangle réduit d'un demi-trait
+                dc.FillRoundedRectangle(&rounded(inflate(b, -1.0, -1.0), (radius - 0.5).max(0.0)), &fill);
+                dc.DrawRoundedRectangle(&rounded(inflate(b, -0.5, -0.5), radius), &solid(dc, rgba(0x1F, 255, 255, 255))?, 1.0, None);
+            } else {
+                dc.FillRoundedRectangle(&rounded(b, radius), &fill);
+            }
+        }
+        Ok(())
+    };
+    if !s.shadow {
+        return body(dc);
+    }
+    // SAFETY: liste de commandes enregistrée puis utilisée comme entrée de l'effet d'ombre, cible d'origine remise.
+    unsafe {
+        let target = dc.GetTarget().ok();
+        let list = dc.CreateCommandList()?;
+        dc.SetTarget(&list);
+        body(dc)?;
+        list.Close()?;
+        dc.SetTarget(target.as_ref());
+        let shadow = dc.CreateEffect(&CLSID_D2D1Shadow)?;
+        shadow.SetInput(0, &list, true);
+        shadow.SetValue(D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION.0 as u32, D2D1_PROPERTY_TYPE_FLOAT, &SHADOW_SIGMA.to_le_bytes())?;
+        let color = [0.0f32, 0.0, 0.0, 0.45];
+        let bytes: Vec<u8> = color.iter().flat_map(|f| f.to_le_bytes()).collect();
+        shadow.SetValue(D2D1_SHADOW_PROP_COLOR.0 as u32, D2D1_PROPERTY_TYPE_VECTOR4, &bytes)?;
+        // ShadowDepth 6 vers 315° (en bas à droite)
+        let d = 6.0 * std::f32::consts::FRAC_1_SQRT_2;
+        dc.DrawImage(
+            &shadow.GetOutput()?,
+            Some(&v2(d as f64, d as f64)),
+            None,
+            D2D1_INTERPOLATION_MODE_LINEAR,
+            D2D1_COMPOSITE_MODE_SOURCE_OVER,
+        );
+        dc.DrawImage(&list, None, None, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
+    }
+    Ok(())
+}

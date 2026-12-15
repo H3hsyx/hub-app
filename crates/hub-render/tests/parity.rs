@@ -254,3 +254,41 @@ fn texte_comme_wpf() {
         assert!(d.mean < 2.0 && d.visible < 0.05, "{name} : rendu trop différent de WPF : {d:?}");
     }
 }
+
+#[test]
+fn cartes_sans_verre_comme_wpf() {
+    let gpu = Gpu::new(true).unwrap();
+    let scenes = [
+        ("carte-simple", WidgetStyle { liquid_glass: Some(false), ..Default::default() }),
+        (
+            "carte-simple-ombre",
+            WidgetStyle {
+                liquid_glass: Some(false),
+                background: "#3FA9F5".into(),
+                opacity: 0.6,
+                corner_radius: 12.0,
+                border: false,
+                shadow: true,
+            },
+        ),
+        (
+            "carte-simple-carree",
+            WidgetStyle {
+                liquid_glass: Some(false),
+                background: "#80FF5A5A".into(),
+                opacity: 1.0,
+                corner_radius: 0.0,
+                border: true,
+                shadow: true,
+            },
+        ),
+    ];
+    for (name, style) in scenes {
+        let expected = reference(name);
+        let actual = gpu
+            .render(expected.width, expected.height, |_| hub_render::glass::draw_plain_card(&gpu, rect(32.0, 32.0, 360.0, 220.0), &style))
+            .unwrap();
+        let d = report(name, &actual, &expected);
+        assert!(d.mean < 2.0 && d.visible < 0.02, "{name} : rendu trop différent de WPF : {d:?}");
+    }
+}
