@@ -18,13 +18,13 @@ ce qui est vérifié, et quelle est la prochaine étape.
 | 0 | Outils, branche, mesures de référence, ce document | ✅ fait (mesures « hub ouvert » encore à faire, voir §6) |
 | 1 | `hub-core` : profil, stockage, géométrie, magnétisme, historique, modèles, animations (calculs), geste, mises à jour (analyse), couleurs, styles de texte, DPAPI | ✅ fait, 70 tests Rust + 2 tests C# de compatibilité |
 | 2 | `hub-sys` : instance unique, démarrage auto, désinstallation, notifications Windows, raccourci global, crochet souris, mise à jour (WinHTTP, SHA-256, remplacement) et **retour arrière automatique** | ✅ fait, 16 tests + 3 tests réels contre GitHub |
-| 3 | Moteur de rendu : effets (verre, flou, réfraction, ombres, reflets, fond, barre de progression) + courbes d'animation | ⏳ en cours : effets ✅ (identiques à WPF, mesuré), animations ✅ ; reste fenêtre à l'écran, capture, boucle d'animation, mesures |
+| 3 | Moteur de rendu : effets, courbes d'animation, fenêtre à l'écran (DirectComposition), capture, boucle d'animation | ⏳ presque fini : tout fonctionne et est mesuré (§6) ; reste 2 fuites mémoire à corriger, texte et icônes |
 | 4 | Hub : fenêtre principale, cartes (WidgetHost), mode édition, boîtes de dialogue (thème `Dark.xaml`), bouton de barre des tâches | à faire |
 | 5 | Widgets, un par un (voir §3) | à faire |
 | 6 | Parité visuelle (captures de référence + comparaison automatique), mesures, tests prolongés | à faire |
 | 7 | Publication : script Rust, mise à jour depuis la 1.0.x C#, retour arrière, suppression du code C# | à faire |
 
-**Prochaine étape à effectuer : fin de la phase 3 — la fenêtre à l'écran** (détail en §7).
+**Prochaine étape à effectuer : fin de la phase 3 — mémoire qui monte à chaque ouverture, puis texte et icônes** (détail en §7).
 
 ---
 
@@ -187,13 +187,51 @@ PC 16 cœurs logiques, échantillon de 30 s :
 Non encore mesuré (à faire avant la phase 6, sur le même PC, même profil) : hub **ouvert** (mémoire, processeur,
 GPU), temps de démarrage, temps d'ouverture, fluidité des animations, mémoire après plusieurs heures.
 
-### Après (version Rust)
-Rien à comparer pour l'instant : l'exécutable Rust n'existe pas encore. **Aucun chiffre ne sera annoncé sans mesure.**
+### Ouverture du hub : C# contre fenêtre de démonstration Rust (mesuré le 2026-12-15)
+Même PC, écran 2560×1440 à 100 %, même profil (9 cartes), même protocole : script `tools/mesure-ouverture.ps1`
+(envoie le raccourci, chronomètre le premier changement visible de 5 points du fond, mesure la mémoire 1,2 s après,
+ferme avec Échap, mesure 3 s après). Le C# était le hub réel (Win+Alt+H) ; le Rust, l'exemple `vitrine` (Win+Alt+J).
+
+**Attention : la fenêtre Rust ne contient pas encore le contenu des widgets** (cartes de verre vides, pas de texte,
+pas d'images). La comparaison de la mémoire « hub ouvert » est donc favorable au Rust tant que les widgets ne sont pas portés.
+
+| Mesure | C# (WPF) | Rust (démonstration) |
+|---|---|---|
+| Jamais ouvert (après le démarrage) | 106 Mo privés (mesuré le matin) | **1,4 Mo privés**, 7,7 Mo de travail |
+| Ouverture : premier changement visible (3 essais) | 465 / 404 / 362 ms | 452 (à froid) / 294 / 306 ms |
+| Hub ouvert : mémoire privée | 630 / 650 / 659 Mo | 150 / 170 / 175 Mo |
+| Hub ouvert : mémoire de travail | 165 / 143 / 146 Mo | 72 / 44 / 44 Mo |
+| Refermé depuis 3 s : mémoire privée | 505 / 368 / 362 Mo | 119 / 132 / 136 Mo (appareil graphique gardé 30 s) |
+| Fermé depuis 30 s | — | 40 Mo privés, 0,1 Mo de travail |
+| Processeur, hub ouvert immobile | non mesuré | 0 % (aucune image dessinée) |
+| Fluidité de l'animation d'ouverture | non mesurée | 108 à 150 images/s (une par rafraîchissement de l'écran) |
+
+Mesures internes Rust (ouverture à froid) : capture 46 ms, verre dépoli 66 ms, 9 cartes 94 ms, première image 115 ms
+après le raccourci. La première image est identique au bureau (l'animation part de « aucun flou ») : le premier
+changement *visible* arrive pendant l'animation, pour les deux versions. Création de l'appareil graphique : 120 à 200 ms
+(pas comptée ci-dessus à froid, d'où 452 ms).
+
+Problèmes relevés par ces mesures (à corriger) :
+- la mémoire privée Rust monte à chaque ouverture (149 -> 168 -> 174 Mo une fois refermé) ;
+- après avoir rendu l'appareil graphique, 40 Mo restent (18 Mo dans le test isolé `examples/memoire.rs`) ;
+- ouverture à froid : créer l'appareil graphique dès le début du geste (pendant le glissé) ou en parallèle de la capture ;
+- le C# garde 360 à 500 Mo privés une fois refermé après quelques ouvertures (106 Mo au démarrage).
 
 ---
 
 ## 7. Prochaine étape détaillée (fin de phase 3)
 
+Fait : fenêtre plein écran DirectComposition (`surface.rs`), capture (`capture.rs`), boucle d'animation qui ne dessine
+que pendant une animation, appareil graphique gardé 30 s après fermeture puis rendu (`Drop` de `Gpu` qui vide les
+commandes : 76 -> 18 Mo), démonstration `examples/vitrine.rs`, mesures (§6).
+
+À faire :
+1. Trouver pourquoi la mémoire monte à chaque ouverture (caches d'effets/dégradés Direct2D ? bitmaps non libérées ?)
+   et pourquoi 40 Mo restent après libération ; vérifier sur 20 ouvertures.
+2. Ouverture à froid : appareil graphique créé pendant le geste / en parallèle de la capture.
+3. Texte (DirectWrite, « Segoe UI Variable Text ») et icônes (`Icons.cs`) avec leurs images de référence C#.
+
+Anciennes consignes :
 1. Fenêtre plein écran par écran (sans bordure, toujours au-dessus, hors barre des tâches), chaîne d'échange
    DirectComposition (`CreateSwapChainForComposition`, alpha prémultiplié), DPI par écran (Per-Monitor V2).
 2. Capture de l'écran sous la souris (BitBlt comme `Native.CaptureScreen`) -> `ID2D1Bitmap1`.
@@ -282,6 +320,7 @@ Anciennes consignes de la phase 3 :
 | 2026-12-15 | `cargo test` (hub-core + hub-sys + hub-render) | 103 réussis, 0 échec |
 | 2026-12-15 | `cargo test -p hub-render --test parity -- --nocapture` | parité WPF : verre dépoli max 2/255 ; 6 cartes moyen ≤ 0,18/255 (≤ 0,33 % de pixels > 8/255) ; progression ≤ 0,02/255 ; fond max 3/255 ; idem sur carte graphique |
 | 2026-12-15 | `dotnet test` | 366 réussis |
+| 2026-12-15 | `examples/vitrine.rs` à l'écran, 3 ouvertures | fonctionne : animation fluide, 0 % de processeur immobile ; mesures en §6 |
 
 Non exécutés (volontairement, ils modifieraient le PC réel) : écriture du démarrage auto dans le vrai registre,
 désinstallation réelle, affichage d'une vraie notification, rejeu d'un clic. Ils seront vérifiés avec l'exécutable complet (phase 4).
@@ -309,6 +348,9 @@ AutoStartTests, UninstallerTests. Restent ceux liés à l'interface et aux widge
 
 | 2026-12-15 | Comment valider « identique à l'œil » | références rendues par le vrai code WPF hors écran, comparaison automatique ; WARP pour des tests reproductibles + passe sur la vraie carte graphique |
 
+| 2026-12-15 | Mesurer sans gêner l'utilisateur | le script de mesure envoie des touches et prend l'écran : c'est l'utilisateur qui le lance quand il n'utilise pas le PC |
+| 2026-12-15 | Appareil graphique hub fermé | rendu 30 s après la fermeture (réouverture rapide entre-temps) : 90 Mo de pilote qui ne restent pas en permanence |
+
 ## 11. Commandes utiles
 
 ```powershell
@@ -316,4 +358,5 @@ cargo fmt --check; cargo clippy --all-targets -- -D warnings; cargo test
 dotnet test tests/Hub.Tests                       # tests C# (dont compatibilité avec les fichiers Rust)
 $env:HUB_WRITE_GOLDEN=1; cargo test --test profile  # régénérer la fixture « écrite par Rust »
 $env:HUB_LIVE_UPDATE=1; cargo test -p hub-sys --test live_update -- --nocapture  # vraie mise à jour depuis GitHub
+cargo run --release -p hub-render --example vitrine   # démonstration à l'écran (Win+Alt+J), affiche ses mesures
 ```

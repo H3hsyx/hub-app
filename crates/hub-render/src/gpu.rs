@@ -76,19 +76,37 @@ impl Gpu {
         unsafe { self.dc.CreateBitmap(D2D_SIZE_U { width, height }, None, 0, &props(D2D1_BITMAP_OPTIONS_TARGET)) }
     }
 
-    /// Dessine hors écran sur une image transparente de `width × height`, puis la relit.
-    pub fn render(&self, width: u32, height: u32, draw: impl FnOnce(&ID2D1DeviceContext) -> Result<()>) -> Result<Image> {
-        let target = self.target(width, height)?;
-        // SAFETY: dessin encadré par BeginDraw/EndDraw sur la cible créée ci-dessus.
+    /// Dessine hors écran sur une bitmap transparente de `width × height` pixels, gardée sur la carte graphique.
+    /// `scale` : facteur DPI (le dessin se fait en unités indépendantes du DPI).
+    pub fn render_bitmap(
+        &self,
+        width: u32,
+        height: u32,
+        scale: f32,
+        draw: impl FnOnce(&ID2D1DeviceContext) -> Result<()>,
+    ) -> Result<ID2D1Bitmap1> {
+        let mut p = props(D2D1_BITMAP_OPTIONS_TARGET);
+        p.dpiX = 96.0 * scale;
+        p.dpiY = 96.0 * scale;
+        // SAFETY: bitmap cible créée ici ; dessin encadré par BeginDraw/EndDraw.
         unsafe {
+            let target = self.dc.CreateBitmap(D2D_SIZE_U { width, height }, None, 0, &p)?;
             self.dc.SetTarget(&target);
+            self.dc.SetDpi(96.0 * scale, 96.0 * scale);
             self.dc.BeginDraw();
             self.dc.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));
             let drawn = draw(&self.dc);
             self.dc.EndDraw(None, None)?;
             self.dc.SetTarget(None);
+            self.dc.SetDpi(96.0, 96.0);
             drawn?;
+            Ok(target)
         }
+    }
+
+    /// Dessine hors écran sur une image transparente de `width × height`, puis la relit.
+    pub fn render(&self, width: u32, height: u32, draw: impl FnOnce(&ID2D1DeviceContext) -> Result<()>) -> Result<Image> {
+        let target = self.render_bitmap(width, height, 1.0, draw)?;
         self.read(&target)
     }
 
@@ -107,6 +125,22 @@ impl Gpu {
             }
             cpu.Unmap()?;
             Ok(img)
+        }
+    }
+}
+
+impl Drop for Gpu {
+    fn drop(&mut self) {
+        // SAFETY: vide l'état et les commandes en attente avant la libération de l'appareil (mesuré : 76 -> 18 Mo).
+        unsafe {
+            self.dc.SetTarget(None);
+            if let Ok(ctx) = self.d3d.GetImmediateContext() {
+                ctx.ClearState();
+                ctx.Flush();
+            }
+            if let Ok(d) = self.d3d.cast::<windows::Win32::Graphics::Dxgi::IDXGIDevice3>() {
+                d.Trim();
+            }
         }
     }
 }

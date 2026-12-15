@@ -3,11 +3,13 @@
 //! Chaque élément est comparé pixel par pixel aux images de référence rendues par la version C#.
 
 pub mod background;
+pub mod capture;
 pub mod compare;
 pub mod glass;
 pub mod gpu;
 pub mod image;
 pub mod progress;
+pub mod surface;
 
 pub use gpu::Gpu;
 pub use image::Image;
