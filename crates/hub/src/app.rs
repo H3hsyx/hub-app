@@ -4,6 +4,7 @@
 //! Hub fermé : aucune fenêtre affichée, aucune image dessinée, aucune minuterie de dessin ; la boucle de messages
 //! attend (GetMessage). Pendant une animation seulement, une image par rafraîchissement de l'écran.
 
+use crate::form_window::{Event, FormWindow};
 use crate::menu::{self, Choice, MenuWindow};
 use crate::picker::{self, PickerDialog};
 use crate::view::{self, Anim, Button, CardView, Painter};
@@ -43,10 +44,16 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 const WM_GESTURE_PRESS: u32 = WM_APP + 1;
 const WM_GESTURE_RELEASE: u32 = WM_APP + 2;
+const WM_UPDATE_FOUND: u32 = WM_APP + 3;
+const WM_UPDATE_DONE: u32 = WM_APP + 4;
+const WM_ASK_UPDATE: u32 = WM_APP + 5;
+/// « Non, plus tard » : la question revient à une ouverture du lendemain
+const ASK_AGAIN: Duration = Duration::from_secs(20 * 3600);
 const HOTKEY_ID: i32 = 1;
 /// Appareil graphique gardé après la fermeture : réouverture rapide, puis rendu (~90 Mo de pilote).
 const GPU_GRACE: Duration = Duration::from_secs(30);
 const OPEN_BLUR_MS: f64 = 240.0;
+const REFERENCE_VIEWPORT: Size = hub_core::geometry::REFERENCE_SIZE;
 
 /// Ce que le fil du crochet souris transmet au fil principal.
 struct GestureEvent {
@@ -108,6 +115,10 @@ pub struct App {
     hook: Option<MouseHook>,
     hook_state: Arc<Mutex<HookState>>,
     grace_timer: usize,
+    main_thread: u32,
+    update_timer: usize,
+    pending_update: Option<hub_core::update::UpdateInfo>,
+    next_ask: Option<Instant>,
     edit: bool,
     bar: Anim,
     bar_hover: Option<EditAction>,
@@ -116,6 +127,23 @@ pub struct App {
     /// boîte de dialogue ouverte : le hub ne réagit plus à la souris ni au clavier (fenêtre modale en C#)
     picker: Option<PickerDialog>,
     menu: Option<MenuWindow>,
+    /// boîtes de dialogue à formulaire ouvertes, la dernière au-dessus (désinstaller s'ouvre sur les réglages)
+    forms: Vec<(FormKind, FormWindow)>,
+}
+
+enum FormKind {
+    /// téléchargement en cours ?
+    Update {
+        info: hub_core::update::UpdateInfo,
+        busy: bool,
+    },
+    HubSettings,
+    Uninstall,
+    /// modèle essayé, et places d'avant pour « Annuler »
+    Templates {
+        selected: Option<usize>,
+        before: Vec<hub_core::WidgetInstance>,
+    },
 }
 
 thread_local! {
@@ -198,6 +226,11 @@ pub fn run(config: Config) -> Result<()> {
         hook: None,
         hook_state: Arc::new(Mutex::new(HookState::default())),
         grace_timer: 0,
+        // SAFETY: identifiant du fil principal (destinataire des résultats des fils de mise à jour).
+        main_thread: unsafe { GetCurrentThreadId() },
+        update_timer: 0,
+        pending_update: None,
+        next_ask: None,
         edit: false,
         bar: Anim::new(0.0),
         bar_hover: None,
@@ -205,11 +238,15 @@ pub fn run(config: Config) -> Result<()> {
         guides: (Vec::new(), Vec::new()),
         picker: None,
         menu: None,
+        forms: Vec::new(),
     };
     app.register_hotkey();
     app.start_hook();
     if app.config.touches_system {
         app.first_run();
+        // vérification discrète 15 s après le démarrage, puis une fois par jour
+        // SAFETY: minuterie du fil principal.
+        app.update_timer = unsafe { SetTimer(None, 0, 15_000, None) };
     }
     hub_sys::native::trim_working_set(); // après le démarrage : rien à garder tant que le hub n'est pas ouvert
     APP.with(|a| *a.borrow_mut() = Some(app));
@@ -258,6 +295,8 @@ extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
     guarded(|a| {
         handled = if a.menu.as_ref().is_some_and(|m| m.hwnd == hwnd) {
             a.on_menu(msg, wparam, lparam)?
+        } else if let Some(i) = a.forms.iter().position(|(_, f)| f.hwnd == hwnd) {
+            a.on_form(i, msg, wparam, lparam)?
         } else {
             a.on_picker(msg, wparam, lparam)?
         };
@@ -438,6 +477,20 @@ impl App {
                 }
             }
             WM_TIMER => self.on_timer(msg.wParam.0),
+            WM_UPDATE_FOUND => {
+                // SAFETY: boîte créée par le fil de vérification pour ce message.
+                let info = unsafe { Box::from_raw(msg.lParam.0 as *mut Option<hub_core::update::UpdateInfo>) };
+                if let Some(info) = *info {
+                    self.pending_update = Some(info); // sinon on garde la précédente (hors ligne)
+                }
+                Ok(())
+            }
+            WM_UPDATE_DONE => {
+                // SAFETY: boîte créée par le fil d'installation pour ce message.
+                let done = unsafe { Box::from_raw(msg.lParam.0 as *mut std::result::Result<(), &'static str>) };
+                self.on_update_done(*done)
+            }
+            WM_ASK_UPDATE => self.maybe_ask_update(),
             _ => Ok(()),
         }
     }
@@ -570,6 +623,11 @@ impl App {
         self.open.store(true, Ordering::Relaxed);
         self.frame()?;
         self.show_window(true);
+        // après l'ouverture : la fenêtre « mise à jour ? » arrive sur le hub déjà affiché
+        // SAFETY: message au fil principal, traité après celui-ci.
+        unsafe {
+            let _ = PostThreadMessageW(self.main_thread, WM_ASK_UPDATE, WPARAM(0), LPARAM(0));
+        }
         Ok(())
     }
 
@@ -580,6 +638,9 @@ impl App {
         }
         if let Some(m) = self.menu.take() {
             m.destroy();
+        }
+        while let Some((_, f)) = self.forms.pop() {
+            f.destroy();
         }
         self.set_edit_mode(false);
         if !self.open.swap(false, Ordering::Relaxed) && self.screen.is_none() {
@@ -711,7 +772,7 @@ impl App {
     }
 
     fn on_key(&mut self, vk: u16) -> Result<()> {
-        if self.picker.is_some() {
+        if self.picker.is_some() || !self.forms.is_empty() {
             return Ok(());
         }
         let ctrl = key_down(VK_CONTROL.0);
@@ -743,6 +804,10 @@ impl App {
             d.show(); // boîte de dialogue ouverte : elle reprend la main
             return Ok(());
         }
+        if let Some((_, f)) = self.forms.last_mut() {
+            f.show();
+            return Ok(());
+        }
         if let Some(m) = self.menu.take() {
             m.destroy(); // un clic ailleurs ferme le menu, sans rien faire d'autre
             return Ok(());
@@ -769,8 +834,11 @@ impl App {
                     return self.redraw();
                 }
                 Button::Add => return self.open_picker(),
-                // shortcut: modèles et réglages arrivent avec leurs boîtes de dialogue (suite de la phase 4)
-                _ => {}
+                Button::Settings => return self.open_form(FormKind::HubSettings),
+                Button::Templates => {
+                    let before = self.layout.widgets.clone();
+                    return self.open_form(FormKind::Templates { selected: None, before });
+                }
             }
             return Ok(());
         }
@@ -989,6 +1057,247 @@ impl App {
         self.update_overlaps();
         self.save();
         self.redraw()
+    }
+
+    // ---------------- boîtes de dialogue à formulaire ----------------
+
+    fn open_form(&mut self, kind: FormKind) -> Result<()> {
+        let Some((monitor, scale)) = self.screen.as_ref().map(|s| (s.monitor, s.scale)) else { return Ok(()) };
+        let form = match &kind {
+            FormKind::HubSettings => {
+                let version = hub_sys::updater::current().to_string();
+                hub_render::forms::hub_settings(
+                    &self.layout.settings,
+                    self.config.touches_system && hub_sys::autostart::is_enabled(),
+                    &version,
+                )
+            }
+            FormKind::Uninstall => hub_render::forms::uninstall(hub_sys::uninstall::DELETES_EXE),
+            FormKind::Templates { .. } => hub_render::forms::templates()?,
+            FormKind::Update { info, .. } => update_form(info, None, true, true, "Non, plus tard"),
+        };
+        let f = FormWindow::open(self.hwnd, Some(dialog_proc), monitor, scale, form)?;
+        self.forms.push((kind, f));
+        self.draw_form(self.forms.len() - 1)?;
+        if let Some((_, top)) = self.forms.last_mut() {
+            top.show();
+        }
+        Ok(())
+    }
+
+    fn draw_form(&mut self, i: usize) -> Result<()> {
+        if i >= self.forms.len() {
+            return Ok(());
+        }
+        let (kind, mut f) = self.forms.remove(i);
+        let selected = match &kind {
+            FormKind::Templates { selected, .. } => *selected,
+            _ => None,
+        };
+        let viewport = self.viewport().unwrap_or(REFERENCE_VIEWPORT);
+        let result = match self.gpu.as_ref() {
+            Some(gpu) => {
+                let widgets = &self.layout.widgets;
+                let mut paint = |id: &str, r: Rect| {
+                    let n: usize = id.trim_start_matches("modele").parse().unwrap_or(0);
+                    hub_render::forms::draw_template_card(gpu, r, &hub_core::templates::ALL[n], widgets, viewport, selected == Some(n))
+                };
+                f.draw(gpu, &mut paint)
+            }
+            None => Ok(()),
+        };
+        self.forms.insert(i, (kind, f));
+        result
+    }
+
+    fn close_form(&mut self, i: usize) {
+        if i < self.forms.len() {
+            let (_, f) = self.forms.remove(i);
+            f.destroy();
+        }
+        match self.forms.last_mut() {
+            Some((_, f)) => f.show(),
+            None => self.focus_hub(),
+        }
+    }
+
+    fn on_form(&mut self, i: usize, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Result<bool> {
+        let Some(result) = self.forms[i].1.handle(msg, wparam, lparam) else { return Ok(false) };
+        let event = result?;
+        let is_settings = matches!(self.forms[i].0, FormKind::HubSettings);
+        let is_templates = matches!(self.forms[i].0, FormKind::Templates { .. });
+        match event {
+            Event::None => {}
+            Event::Redraw => self.draw_form(i)?,
+            Event::Changed(id) => {
+                if is_settings && id == "quality" {
+                    // un niveau de qualité règle d'un coup les curseurs concernés ; on peut ensuite les ajuster
+                    use hub_render::ui::Value;
+                    let f = &mut self.forms[i].1;
+                    let mut preview = hub_core::HubSettings { blur_radius: f.num("blur"), ..Default::default() };
+                    hub_core::theme::apply_quality(&mut preview, hub_render::forms::QUALITIES[f.choice("quality")].0);
+                    f.set_value("graphics", Value::Bool(preview.advanced_graphics));
+                    f.set_value("refraction", Value::Num(preview.glass_refraction));
+                    f.set_value("reflections", Value::Num(preview.glass_reflections));
+                    f.set_value("blur", Value::Num(preview.blur_radius));
+                }
+                self.draw_form(i)?;
+            }
+            Event::Cancel if matches!(self.forms[i].0, FormKind::Update { busy: true, .. }) => {} // pendant le téléchargement
+            Event::Cancel if matches!(self.forms[i].0, FormKind::Update { .. }) => {
+                self.next_ask = Some(Instant::now() + ASK_AGAIN);
+                self.close_form(i);
+            }
+            Event::Cancel => {
+                if let FormKind::Templates { before, .. } = &self.forms[i].0 {
+                    // « Annuler » remet chaque carte à sa place d'avant
+                    let before = before.clone();
+                    self.close_form(i);
+                    self.layout.widgets = before;
+                    return self.relayout_gliding().map(|_| true);
+                }
+                self.close_form(i);
+            }
+            Event::Button(id) if is_templates && id.starts_with("modele") => {
+                let n: usize = id.trim_start_matches("modele").parse().unwrap_or(0);
+                if let FormKind::Templates { selected, .. } = &mut self.forms[i].0 {
+                    *selected = Some(n);
+                }
+                self.apply_template(n)?;
+                self.draw_form(i)?;
+            }
+            Event::Button("ok") => match self.forms[i].0 {
+                FormKind::HubSettings => {
+                    self.save_hub_settings(i);
+                    self.close_form(i);
+                    self.apply_settings()?;
+                }
+                FormKind::Uninstall => {
+                    let delete_settings = self.forms[i].1.flag("settings");
+                    while let Some((_, f)) = self.forms.pop() {
+                        f.destroy();
+                    }
+                    if self.config.touches_system {
+                        hub_sys::uninstall::run(delete_settings);
+                    } else {
+                        crate::message("Hub (essai)", "La désinstallation est désactivée en mode essai : rien n'a été retiré.");
+                    }
+                    self.quit();
+                }
+                FormKind::Templates { .. } => {
+                    self.close_form(i);
+                    self.commit();
+                }
+                FormKind::Update { ref info, busy: false } if !self.forms[i].1.is_disabled("ok") => {
+                    let info = info.clone();
+                    self.forms[i].0 = FormKind::Update { info: info.clone(), busy: true };
+                    self.forms[i].1.form =
+                        update_form(&info, Some("Téléchargement de la nouvelle version…"), false, false, "Non, plus tard");
+                    self.draw_form(i)?;
+                    let main = self.main_thread;
+                    std::thread::spawn(move || {
+                        let done = Box::into_raw(Box::new(hub_sys::updater::install(&info, None, true)));
+                        // SAFETY: le fil principal reprend la boîte en traitant le message.
+                        unsafe {
+                            if PostThreadMessageW(main, WM_UPDATE_DONE, WPARAM(0), LPARAM(done as isize)).is_err() {
+                                drop(Box::from_raw(done));
+                            }
+                        }
+                    });
+                }
+                FormKind::Update { .. } => {}
+            },
+            Event::Button("quit") => self.quit(),
+            Event::Button("uninstall") => self.open_form(FormKind::Uninstall)?,
+            Event::Button(_) => {}
+        }
+        Ok(true)
+    }
+
+    /// Valeurs de la fenêtre de réglages recopiées dans le profil (comme à la fermeture de `HubSettingsDialog`).
+    fn save_hub_settings(&mut self, i: usize) {
+        let f = &self.forms[i].1;
+        let s = &mut self.layout.settings;
+        s.blur_radius = f.num("blur");
+        s.dim = f.num("dim");
+        s.button_offset_x = f.num("offset");
+        s.open_hotkey = f.text("hotkey").trim().to_owned();
+        s.gesture_button = hub_render::forms::GESTURES[f.choice("gesture")].0.into();
+        s.advanced_graphics = f.flag("graphics");
+        s.reduce_motion = f.flag("reduce");
+        s.snap = f.flag("snap");
+        s.show_taskbar_button = f.flag("taskbar");
+        if self.config.touches_system {
+            hub_sys::autostart::set(f.flag("autostart"));
+        }
+        s.auto_update = f.flag("updates");
+        s.quality = hub_render::forms::QUALITIES[f.choice("quality")].0.into();
+        s.glass_opacity = f.num("opacity");
+        s.glass_refraction = f.num("refraction");
+        s.glass_reflections = f.num("reflections");
+        s.glass_shadows = f.num("shadows");
+        s.glass_corner_radius = f.num("radius");
+    }
+
+    /// Nouveaux réglages : thème du verre, raccourci, bouton du geste, cartes redessinées, profil enregistré.
+    fn apply_settings(&mut self) -> Result<()> {
+        self.theme = GlassTheme::from_settings(&self.layout.settings);
+        self.register_hotkey();
+        if let Some(h) = &self.hook {
+            h.set_button(HookButton::from_setting(&self.layout.settings.gesture_button));
+        }
+        // effets avancés réactivés : le verre se prépare sur la capture déjà affichée
+        let wants_glass =
+            self.layout.settings.advanced_graphics && self.layout.widgets.iter().any(|w| w.style.liquid_glass.unwrap_or(true));
+        if !wants_glass {
+            self.backdrop = None;
+        } else if self.backdrop.is_none() {
+            if let (Some(s), Some(gpu)) = (self.screen.as_ref(), self.gpu.as_ref()) {
+                let image = gpu.read(&s.capture)?;
+                self.backdrop = Some(create_backdrop(gpu, &image, s.scale as f64)?);
+            }
+        }
+        self.save();
+        self.relayout_gliding()
+    }
+
+    /// Toutes les cartes redessinées ; chacune glisse depuis son ancienne place.
+    fn relayout_gliding(&mut self) -> Result<()> {
+        let old: Vec<(String, Rect)> = self.cards.iter().filter(|c| !c.removing).map(|c| (c.id.clone(), c.rect)).collect();
+        let Some(cards) = self.painter().map(|p| p.cards(&self.layout)) else { return Ok(()) };
+        self.cards = cards?;
+        let (now, animate, edit) = (self.now(), self.animations(), self.edit);
+        for c in &mut self.cards {
+            if edit {
+                c.scale = Anim::new(timing::EDIT_SCALE);
+                c.outline = Anim::new(1.0);
+                c.grip = Anim::new(0.66);
+            }
+            if let Some((_, r)) = old.iter().find(|(id, _)| *id == c.id) {
+                c.dx.from(r.x - c.rect.x, timing::GLIDE_MS, timing::OUT, now, animate);
+                c.dy.from(r.y - c.rect.y, timing::GLIDE_MS, timing::OUT, now, animate);
+            }
+        }
+        self.update_overlaps();
+        self.redraw()
+    }
+
+    /// Essaie un modèle : les widgets sont rangés sur l'écran actuel, derrière la fenêtre des modèles.
+    fn apply_template(&mut self, n: usize) -> Result<()> {
+        let Some(viewport) = self.viewport() else { return Ok(()) };
+        let t = &hub_core::templates::ALL[n];
+        let rects = hub_core::templates::arrange(t, &self.layout.widgets, viewport);
+        for (w, r) in self.layout.widgets.iter_mut().zip(rects) {
+            hub_core::geometry::assign(w, r, viewport);
+        }
+        self.relayout_gliding()
+    }
+
+    /// « Quitter Hub » : l'application se ferme (le hub résident aussi).
+    fn quit(&mut self) {
+        self.close();
+        // SAFETY: fin de la boucle de messages.
+        unsafe { PostQuitMessage(0) };
     }
 
     // ---------------- menu du clic droit ----------------
@@ -1224,7 +1533,60 @@ impl App {
         Ok(())
     }
 
+    /// Nouvelle version déjà trouvée : la question est posée à l'ouverture du hub (pas plus d'une fois en 20 h si « plus tard »).
+    fn maybe_ask_update(&mut self) -> Result<()> {
+        let waiting = self.next_ask.is_some_and(|t| Instant::now() < t);
+        if !self.open.load(Ordering::Relaxed)
+            || waiting
+            || !self.layout.settings.auto_update
+            || self.picker.is_some()
+            || !self.forms.is_empty()
+        {
+            return Ok(());
+        }
+        let Some(info) = self.pending_update.clone() else { return Ok(()) };
+        self.open_form(FormKind::Update { info, busy: false })
+    }
+
+    fn on_update_done(&mut self, done: std::result::Result<(), &'static str>) -> Result<()> {
+        let Some(i) = self.forms.iter().position(|(k, _)| matches!(k, FormKind::Update { .. })) else { return Ok(()) };
+        match done {
+            Ok(()) => {
+                self.quit(); // le nouveau hub prend le relais
+                Ok(())
+            }
+            Err(error) => {
+                let FormKind::Update { info, .. } = &self.forms[i].0 else { return Ok(()) };
+                let info = info.clone();
+                // « Oui » reste grisé, « Fermer » redevient cliquable
+                self.forms[i].1.form = update_form(&info, Some(error), false, true, "Fermer");
+                self.forms[i].0 = FormKind::Update { info, busy: false };
+                self.draw_form(i)
+            }
+        }
+    }
+
     fn on_timer(&mut self, id: usize) -> Result<()> {
+        if id == self.update_timer && id != 0 {
+            // SAFETY: remplace la minuterie de 15 s par celle d'une fois par jour.
+            unsafe {
+                let _ = KillTimer(None, id);
+                self.update_timer = SetTimer(None, 0, 24 * 3600 * 1000, None);
+            }
+            if self.layout.settings.auto_update {
+                let main = self.main_thread;
+                std::thread::spawn(move || {
+                    let found = Box::into_raw(Box::new(hub_sys::updater::check(None)));
+                    // SAFETY: le fil principal reprend la boîte en traitant le message.
+                    unsafe {
+                        if PostThreadMessageW(main, WM_UPDATE_FOUND, WPARAM(0), LPARAM(found as isize)).is_err() {
+                            drop(Box::from_raw(found));
+                        }
+                    }
+                });
+            }
+            return Ok(());
+        }
         if self.preview.as_ref().is_some_and(|p| p.timer == id) {
             return self.preview_tick();
         }
@@ -1241,4 +1603,23 @@ impl App {
         }
         Ok(())
     }
+}
+
+/// Fenêtre « mise à jour disponible » pour cette version.
+fn update_form(
+    info: &hub_core::update::UpdateInfo,
+    status: Option<&str>,
+    accept: bool,
+    later_ok: bool,
+    later: &str,
+) -> hub_render::forms::Form {
+    hub_render::forms::update(
+        &info.version.to_string(),
+        &hub_sys::updater::current().to_string(),
+        &info.notes,
+        status,
+        accept,
+        later_ok,
+        later,
+    )
 }

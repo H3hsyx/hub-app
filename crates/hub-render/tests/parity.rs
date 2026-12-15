@@ -4,7 +4,7 @@
 use hub_core::color::Color;
 use hub_core::primitives::{pt, rect, size};
 use hub_core::theme::GlassTheme;
-use hub_core::{HubSettings, Point, Rect, WidgetStyle};
+use hub_core::{HubSettings, Point, Rect, WidgetInstance, WidgetStyle};
 use hub_render::compare::{diff, diff_image, diff_smoothed, Diff};
 use hub_render::glass::{create_backdrop, create_backdrop_with, draw_card, Card};
 use hub_render::image::{load_png, save_png};
@@ -357,6 +357,62 @@ fn menu_carte_comme_wpf() {
         let actual = gpu.render(expected.width, expected.height, |_| menu.draw(&gpu)).unwrap();
         results.push((name, report_fine(name, &actual, &expected)));
     }
+    for (name, d) in results {
+        assert!(d.mean < 2.0 && d.visible < 0.05, "{name} : rendu trop différent de WPF : {d:?}");
+    }
+}
+
+fn form_matches(
+    gpu: &Gpu,
+    name: &str,
+    form: &hub_render::forms::Form,
+    paint: &mut dyn FnMut(&str, Rect) -> windows::core::Result<()>,
+) -> Diff {
+    let expected = reference(name);
+    let (size, _) = form.layout().unwrap();
+    assert_eq!((size.width.ceil() as u32, size.height as u32), (expected.width, expected.height), "{name} : taille de la fenêtre");
+    let actual = gpu.render(expected.width, expected.height, |_| form.draw(gpu, &Default::default(), false, paint).map(|_| ())).unwrap();
+    report_fine(name, &actual, &expected)
+}
+
+#[test]
+fn dialogues_comme_wpf() {
+    use hub_render::forms;
+    let gpu = Gpu::new(true).unwrap();
+    let mut none = |_: &str, _: Rect| Ok(());
+    let mut results = vec![
+        (
+            "dialogue-reglages-hub",
+            form_matches(&gpu, "dialogue-reglages-hub", &forms::hub_settings(&HubSettings::default(), false, "1.0.3"), &mut none),
+        ),
+        ("dialogue-desinstaller", form_matches(&gpu, "dialogue-desinstaller", &forms::uninstall(true), &mut none)),
+        (
+            "dialogue-mise-a-jour",
+            form_matches(
+                &gpu,
+                "dialogue-mise-a-jour",
+                &forms::update(
+                    "1.0.4",
+                    "1.0.3",
+                    "Le hub vérifie aussi les mises à jour à chaque ouverture.",
+                    None,
+                    true,
+                    true,
+                    "Non, plus tard",
+                ),
+                &mut none,
+            ),
+        ),
+    ];
+    let widgets: Vec<WidgetInstance> = ["clock", "notes", "pc", "notifications", "youtube", "sites", "apps", "twitch", "weather", "music"]
+        .iter()
+        .map(|t| WidgetInstance { kind: (*t).into(), ..Default::default() })
+        .collect();
+    let mut cards = |id: &str, r: Rect| {
+        let i: usize = id.trim_start_matches("modele").parse().unwrap();
+        forms::draw_template_card(&gpu, r, &hub_core::templates::ALL[i], &widgets, size(1920.0, 1080.0), false)
+    };
+    results.push(("dialogue-modeles", form_matches(&gpu, "dialogue-modeles", &forms::templates().unwrap(), &mut cards)));
     for (name, d) in results {
         assert!(d.mean < 2.0 && d.visible < 0.05, "{name} : rendu trop différent de WPF : {d:?}");
     }

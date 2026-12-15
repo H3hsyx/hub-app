@@ -24,7 +24,17 @@ ce qui est vérifié, et quelle est la prochaine étape.
 | 6 | Parité visuelle (captures de référence + comparaison automatique), mesures, tests prolongés | à faire |
 | 7 | Publication : script Rust, mise à jour depuis la 1.0.x C#, retour arrière, suppression du code C# | à faire |
 
-**Prochaine étape à effectuer : suite de la phase 4 — réglages d'un widget, réglages du hub, modèles, mise à jour, désinstallation** (détail en §7).
+**Prochaine étape à effectuer : fin de la phase 4 — fenêtre de réglages d'un widget (onglets Carte, Texte, Options), puis bouton de barre des tâches, changement de DPI / d'écran** (détail en §7).
+
+Fait depuis : petit moteur de formulaires (`hub-render/ui.rs` : piles, marges, alignements WPF dont le centrage d'un
+élément de largeur fixe, textes avec retour à la ligne, curseurs, cases, listes déroulantes, champs, boutons, zones
+dessinées) et les boîtes de dialogue décrites ligne à ligne dans `hub-render/forms.rs` : **réglages du hub** (tous les
+réglages, niveau de qualité qui règle les curseurs, Quitter, Désinstaller), **désinstallation** (en essai : rien n'est
+retiré), **modèles** (essai en direct derrière la fenêtre, Annuler remet tout), **mise à jour** (vérification 15 s puis
+24 h, question à l'ouverture, « plus tard » = 20 h, téléchargement, erreur affichée ; seulement hors mode essai).
+Fenêtre interactive commune : `hub/form_window.rs` (glisser les curseurs, liste ouverte dessinée sous son champ,
+saisie, Entrée / Échap, en-tête déplaçable). Les 4 fenêtres ont **exactement la taille** des fenêtres C# et passent la
+comparaison (références rendues avec les vraies classes C#). 118 tests Rust, Hub.exe 1,1 Mo, 1,9 Mo au repos.
 
 Fait depuis : curseurs ; sélecteur « Ajouter » (vraie fenêtre, recherche sans accents, Entrée, clic, molette, ✕, Échap,
 en-tête déplaçable, barre de saisie qui clignote) ; menu du clic droit (Dupliquer, Mettre devant, Retirer ; « Réglages »

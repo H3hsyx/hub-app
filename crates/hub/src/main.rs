@@ -7,6 +7,7 @@
 #![windows_subsystem = "windows"]
 
 mod app;
+mod form_window;
 mod menu;
 mod picker;
 mod view;

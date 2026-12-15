@@ -7,6 +7,7 @@ pub mod capture;
 pub mod chrome;
 pub mod compare;
 pub mod dialog;
+pub mod forms;
 pub mod glass;
 pub mod gpu;
 pub mod icons;
@@ -14,6 +15,7 @@ pub mod image;
 pub mod progress;
 pub mod surface;
 pub mod text;
+pub mod ui;
 
 pub use gpu::Gpu;
 pub use image::Image;

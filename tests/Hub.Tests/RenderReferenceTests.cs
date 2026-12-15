@@ -231,6 +231,14 @@ public class RenderReferenceTests
             Shot(new WidgetPicker(owner, Hub.Widgets.WidgetCatalog.All), "dialogue-ajouter");
             Shot(new WidgetPicker(owner, Hub.Widgets.WidgetCatalog.All), "dialogue-ajouter-recherche", d =>
                 FindChild<TextBox>(d)!.Text = "me");
+            Shot(new HubSettingsDialog(owner, new HubSettings()), "dialogue-reglages-hub");
+            Shot(new UninstallDialog(owner), "dialogue-desinstaller");
+            var update = UpdateInfo.Parse("""{"tag_name":"v1.0.4","body":"Le hub vérifie aussi les mises à jour à chaque ouverture.","assets":[{"name":"Hub.exe","browser_download_url":"https://github.com/H3hsyx/hub-app/releases/download/v1.0.4/Hub.exe"},{"name":"Hub.exe.sha256","browser_download_url":"https://github.com/H3hsyx/hub-app/releases/download/v1.0.4/Hub.exe.sha256"}]}""")!;
+            Shot(new UpdateDialog(owner, update, new Version(1, 0, 3)), "dialogue-mise-a-jour");
+            var widgets = new[] { "clock", "notes", "pc", "notifications", "youtube", "sites", "apps", "twitch", "weather", "music" }
+                .Select(t => new WidgetInstance { Type = t }).ToList();
+            Shot(new TemplatesDialog(owner, widgets, new Size(1920, 1080), _ => { }), "dialogue-modeles");
+
             // menu du clic droit d'une carte (WidgetHost) : rendu par le modele ContextMenu de Dark.xaml
             foreach (var (name, hover) in new[] { ("menu-carte", -1), ("menu-carte-survol", 1) })
             {

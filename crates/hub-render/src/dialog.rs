@@ -290,3 +290,56 @@ impl Menu<'_> {
         Ok(())
     }
 }
+
+/// Liste déroulante ouverte (`ComboBox` : Popup de Dark.xaml) : cadre 1, coins 9, rembourrage 4, au moins la largeur
+/// de la liste ; lignes à rembourrage (9,6), coins 6 ; la valeur choisie en semi-gras sur fond gris, survol en gris.
+pub struct Dropdown<'a> {
+    pub items: &'a [String],
+    pub selected: usize,
+    pub hover: Option<usize>,
+    pub min_width: f64,
+}
+
+impl Dropdown<'_> {
+    fn row_height() -> f64 {
+        6.0 + line_height(13.0) + 6.0
+    }
+
+    pub fn size(&self) -> Size {
+        let text = self.items.iter().map(|t| measure(t, &style(13.0, 600, TEXT)).map_or(0.0, |m| m.0)).fold(0.0, f64::max);
+        let w = (1.0 + 4.0 + 9.0 + text + 9.0 + 4.0 + 1.0).max(self.min_width);
+        Size { width: w.ceil(), height: (10.0 + self.items.len() as f64 * Self::row_height()).min(300.0).ceil() }
+    }
+
+    pub fn item_at(&self, p: Point) -> Option<usize> {
+        let s = self.size();
+        if p.x < 5.0 || p.x > s.width - 5.0 || p.y < 5.0 {
+            return None;
+        }
+        let i = ((p.y - 5.0) / Self::row_height()) as usize;
+        (i < self.items.len()).then_some(i)
+    }
+
+    pub fn draw(&self, gpu: &Gpu) -> Result<()> {
+        let s = self.size();
+        let dc = &gpu.dc;
+        let rh = Self::row_height();
+        // SAFETY: dessin pendant BeginDraw de l'appelant.
+        unsafe {
+            dc.FillRoundedRectangle(&rounded(rect(1.0, 1.0, s.width - 2.0, s.height - 2.0), 8.5), &solid(dc, c(BG))?);
+            dc.DrawRoundedRectangle(&rounded(rect(0.5, 0.5, s.width - 1.0, s.height - 1.0), 9.0), &solid(dc, c(BORDER))?, 1.0, None);
+        }
+        for (i, label) in self.items.iter().enumerate() {
+            let row = rect(5.0, 5.0 + i as f64 * rh, s.width - 10.0, rh);
+            if self.hover == Some(i) || i == self.selected {
+                // SAFETY: dessin pendant BeginDraw de l'appelant.
+                unsafe {
+                    dc.FillRoundedRectangle(&rounded(row, 6.0), &solid(dc, c(HOVER))?);
+                }
+            }
+            let weight = if i == self.selected { 600 } else { 400 };
+            draw_text(gpu, label, &style(13.0, weight, TEXT), row.x + 9.0, row.y + 6.0, None)?;
+        }
+        Ok(())
+    }
+}
