@@ -1,0 +1,240 @@
+# Migration de Hub vers Rust natif
+
+Journal de bord de la migration. **À lire en premier par toute nouvelle session** : il dit où on en est,
+ce qui est vérifié, et quelle est la prochaine étape.
+
+- Branche : `migration/rust-native` (dépôt `H3hsyx/hub-app`).
+- `main` reste la version C# en service ; rien n'est publié depuis cette branche tant que les critères
+  de la section « Validation avant publication » ne sont pas tous remplis.
+- Règle de fond : aucune perte de fonctionnalité, de données ou de qualité visuelle. En cas de conflit
+  entre optimisation et qualité, la qualité gagne.
+
+---
+
+## 1. État actuel (mis à jour à chaque phase)
+
+| Phase | Contenu | État |
+|---|---|---|
+| 0 | Outils, branche, mesures de référence, ce document | ✅ fait (mesures « hub ouvert » encore à faire, voir §6) |
+| 1 | `hub-core` : profil, stockage, géométrie, magnétisme, historique, modèles, animations (calculs), geste, mises à jour (analyse), couleurs, styles de texte, DPAPI | ✅ fait, 70 tests Rust + 2 tests C# de compatibilité |
+| 2 | Couche système : instance unique, démarrage auto, désinstallation, notifications Windows, raccourci global, crochet souris, mise à jour (téléchargement, empreinte, remplacement, retour arrière) | ⏳ prochaine étape |
+| 3 | Moteur de rendu : fenêtre, Direct3D 11 + Direct2D + DirectComposition + DirectWrite, capture d'écran, flou, verre liquide, réfraction, ombres, moteur d'animation | à faire |
+| 4 | Hub : fenêtre principale, cartes (WidgetHost), mode édition, boîtes de dialogue (thème `Dark.xaml`), bouton de barre des tâches | à faire |
+| 5 | Widgets, un par un (voir §3) | à faire |
+| 6 | Parité visuelle (captures de référence + comparaison automatique), mesures, tests prolongés | à faire |
+| 7 | Publication : script Rust, mise à jour depuis la 1.0.x C#, retour arrière, suppression du code C# | à faire |
+
+**Prochaine étape à effectuer : phase 2** (détail en §7).
+
+---
+
+## 2. Architecture cible
+
+```
+Cargo.toml                 espace de travail
+crates/
+  hub-core/                logique pure, sans interface, 100 % testée (fait)
+  hub-sys/      (phase 2)  Windows : mutex, registre, raccourcis, crochet souris, notifications, mise à jour (WinHTTP)
+  hub-render/   (phase 3)  D3D11 + D2D1.1 (effets) + DirectComposition + DirectWrite + WIC ; verre, flou, animations
+  hub-widgets/  (phase 5)  un module par widget ; partie « données » testée séparément du dessin
+  hub/          (phase 4)  l'exécutable Hub.exe : boucle de messages, fenêtre du hub, mode édition, dialogues
+src/Hub/ (C#)              conservé jusqu'à la validation complète, puis supprimé (phase 7)
+```
+
+Principes :
+- **Une seule boucle de messages Win32**, rendu **événementiel** : rien n'est redessiné tant que rien ne bouge.
+  Hub fermé = aucune minuterie de dessin, ressources GPU libérées, seuls le crochet souris, le raccourci,
+  les notifications et les minuteurs utiles (minuteur, vérification des mises à jour) restent actifs.
+- **Composition GPU** (DirectComposition) pour l'ouverture, la parallaxe et les animations de cartes :
+  transformations et opacité animées par le compositeur, sans redessiner le contenu.
+- **Un widget qui plante ne ferme pas le hub** : chaque widget s'exécute derrière `catch_unwind`
+  (`panic = "unwind"` en release) et affiche une carte d'erreur, comme le `try/catch` du C#.
+- **Données utilisateur** : même dossier `%APPDATA%\Hub`, même `layout.json`, mêmes clés, même chiffrement.
+
+---
+
+## 3. Inventaire du code C# (11 300 lignes, 62 fichiers ; tests : 2 500 lignes)
+
+Légende : ✅ migré et testé · ⏳ en cours · — à faire
+
+### Cœur (`src/Hub/Core`)
+| Fichier C# | Rust | État |
+|---|---|---|
+| HubLayout.cs | `hub-core/layout.rs` | ✅ mêmes clés JSON, mêmes défauts |
+| LayoutStore.cs | `hub-core/store.rs` (+ `lenient.rs`) | ✅ lecture tolérante, `.bak`, écriture atomique, blocage si illisible |
+| WidgetSnapshot.cs, LayoutOps.cs | `hub-core/ops.rs` | ✅ |
+| Geometry.cs, ScreenMath.cs | `hub-core/geometry.rs` | ✅ |
+| Snapping.cs (+ LayoutHistory) | `hub-core/snapping.rs`, `history.rs` | ✅ |
+| LayoutTemplates.cs | `hub-core/templates.rs` | ✅ |
+| MotionMath.cs | `hub-core/motion.rs` | ✅ |
+| GestureRecognizer.cs, GestureSurface.cs | `hub-core/gesture.rs` | ✅ |
+| TextStyle.cs | `hub-core/text_style.rs`, `color.rs` | ✅ (parseur de couleurs équivalent à `ColorConverter` WPF : hex, `sc#`, 141 noms) |
+| UpdateInfo.cs | `hub-core/update.rs` | ✅ |
+| Secret.cs | `hub-core/secret.rs` | ✅ DPAPI, compatible .NET dans les deux sens (testé) |
+| IWidget.cs (WidgetShape) | `hub-core/shape.rs` | ✅ ; les interfaces de widget viendront en phase 4 |
+| WidgetRegistry.cs | — | phase 4 |
+
+### Système (`src/Hub/Interop`) — phase 2
+Native.cs, MouseHook.cs, AutoStart.cs, Uninstaller.cs, Toasts.cs, Updater.cs : —
+
+### Fenêtres et rendu (`src/Hub/Windows`, `Themes/Dark.xaml`) — phases 3 et 4
+GlassTheme.cs, GlassBackdrop.cs, GlassRefraction.cs, LiquidGlassSurface.cs, GlassProgressBar.cs, GlassMotion.cs,
+HubMotion.cs, HubWindow.cs, WidgetHost.cs, TaskbarButton.cs, Dialogs.cs, Dark.xaml, Gestures/GestureController.cs : —
+
+Ce que fait le C# aujourd'hui (à reproduire fidèlement) :
+- **Fond du hub** : capture de l'écran, puis flou (`BlurEffect`, rayon réglable 0–100, animé à l'ouverture) et assombrissement (`Dim`).
+- **Verre des cartes** (`GlassBackdrop`) : la capture réduite (≤ 30 %, ≤ 768 px), prolongée en miroir puis floutée
+  (rayon 90 × échelle) pour que les bords ne deviennent pas transparents ; une seule préparation par ouverture.
+- **Réfraction** (`GlassPixels`/`GlassRefraction`) : échantillonnage bilinéaire de la capture floutée, calculé
+  sur le processeur. En Rust : **même calcul dans un pixel shader** (effet Direct2D personnalisé),
+  même résultat, sans charge processeur.
+- **Ombres** : `DropShadowEffect` (rayon 24, profondeur 6, opacité 0,45) → effet Direct2D `Shadow` + transformation.
+
+### Widgets (`src/Hub/Widgets`) — phase 5
+| Widget / fichier | API Windows utilisée | État |
+|---|---|---|
+| Clock, ClockWeather, Weather (+ WeatherApi) | HTTP | — |
+| Calendar | — | — |
+| Timer (alerte) | notification Windows | — |
+| Notes | — | — |
+| Sites, Browsers | registre (navigateur par défaut) | — |
+| Apps, Launcher, Icons | shell32/gdi32 (icônes) | — |
+| System | IMMDevice (volume), powrprof, user32 | — |
+| Pc | PDH (compteurs), kernel32 | — |
+| Notifications | WinRT `UserNotificationListener` | — |
+| Music | WinRT `GlobalSystemMediaTransportControls` | — |
+| Spotify, SpotifyApi, Lyrics | WinRT GSMTC + API Spotify | — |
+| AudioVisualizer | capture audio | — |
+| YouTube, Twitch | HTTP | — |
+| WidgetHttp, WidgetUi, TextParts, WidgetCatalog | — | — |
+
+Toutes ces API sont accessibles depuis Rust avec `windows-rs` (y compris WinRT) : aucun composant n'a besoin
+de rester en C# ni d'une WebView.
+
+---
+
+## 4. Technologies retenues et pourquoi
+
+| Besoin | Choix | Raison |
+|---|---|---|
+| Langage | Rust stable (1.100) | demandé ; pas de ramasse-miettes, mémoire maîtrisée |
+| Chaîne de compilation | **MSVC** (`x86_64-pc-windows-msvc`), Visual Studio Build Tools 2022 (C++) | la chaîne GNU a échoué (`dlltool` incomplet) ; MSVC est la cible de référence de `windows-rs`, CRT statique possible |
+| API Windows | `windows-sys` (appels simples) puis `windows` (COM, WinRT, Direct2D) | bindings officiels Microsoft |
+| Rendu | Direct3D 11 + Direct2D 1.1 + DirectComposition + DirectWrite + WIC | les seuls à offrir flou gaussien, ombres, shaders personnalisés, texte ClearType/variable fonts et composition animée par le GPU ; WPF repose lui-même sur DirectX : même qualité atteignable |
+| JSON | `serde` + `serde_json` | lecture tolérante écrite à la main pour imiter `System.Text.Json` + le convertisseur du C# |
+| HTTP | WinHTTP (via `windows`) prévu | TLS et certificats de Windows, aucune bibliothèque TLS embarquée, exécutable plus petit |
+| Identifiants | `uuid` v4 | même format que `Guid.ToString()` |
+| Base64 | `base64` | format `dpapi:` identique |
+
+Écartés : Electron/WebView (lourd), egui/iced/Slint (ne reproduisent pas le verre, le flou de la capture
+ni la réfraction sans réécrire un moteur), GDI+ (pas d'accélération matérielle).
+
+---
+
+## 5. Données utilisateur (critique)
+
+- Emplacement inchangé : `%APPDATA%\Hub\layout.json` (+ `layout-avant-rangement.json` écrit par les modèles).
+- Format : mêmes noms de clés (PascalCase), mêmes valeurs par défaut, même ordre. Écrit avec `\n` et
+  `616.0` au lieu de `\r\n` et `616` : **le C# relit ce fichier à l'identique** (test `RustCompatTests`).
+- Lecture : tolère `null`, nombres/booléens à la place de textes, BOM UTF-8, UTF-8 invalide ; un fichier
+  illisible (verrouillé) bloque toute écriture ; un fichier abîmé est copié en `layout.json.bak`.
+- **Sauvegarde avant migration** : avant sa première écriture, la version Rust copie le profil C# dans
+  `layout.avant-rust.json` (jamais écrasé ensuite). Retour arrière manuel : remettre ce fichier.
+- Secrets (`dpapi:` + base64, DPAPI utilisateur, sans entropie) : relus tels quels ; jamais journalisés.
+- Écriture atomique : fichier `.tmp`, vidé sur le disque, puis renommé (`MoveFileEx` avec remplacement).
+
+Différences assumées (toutes plus tolérantes, aucune ne perd de donnée) :
+- une valeur `null` dans `Options` est ignorée (le C# la gardait à `null`) ;
+- un `Id` illisible ou un nombre `null` n'effacent plus toute la disposition (le C# repartait du défaut) ;
+- les clés d'`Options` sont réécrites dans l'ordre alphabétique.
+
+---
+
+## 6. Mesures
+
+### Avant (version C# en service, mesurée le 2026-12-15)
+Hub C# installé (.NET 8, dépend du runtime installé), **hub fermé**, au repos,
+PC 16 cœurs logiques, échantillon de 30 s :
+
+| Mesure | Valeur |
+|---|---|
+| Mémoire de travail (Gestionnaire des tâches) | 18,4 Mo (la page est réduite quand le hub est fermé) |
+| Octets privés (mémoire réellement réservée) | 106,1 Mo |
+| Pic de mémoire de travail depuis le démarrage | 183,2 Mo |
+| Processeur au repos | 265 ms sur 30 s = 0,055 % de la machine |
+| Threads / handles | 15 / 1567 |
+| Taille de la version distribuée (amis) | ~78 Mo (fichier unique autonome) |
+
+Non encore mesuré (à faire avant la phase 6, sur le même PC, même profil) : hub **ouvert** (mémoire, processeur,
+GPU), temps de démarrage, temps d'ouverture, fluidité des animations, mémoire après plusieurs heures.
+
+### Après (version Rust)
+Rien à comparer pour l'instant : l'exécutable Rust n'existe pas encore. **Aucun chiffre ne sera annoncé sans mesure.**
+
+---
+
+## 7. Prochaine étape détaillée (phase 2)
+
+1. Créer `crates/hub-sys` avec `windows` :
+   - instance unique `Local\Hub.SingleInstance` (même nom que le C# : les deux versions ne peuvent pas tourner ensemble) ;
+   - démarrage automatique (HKCU `Run`, valeur `Hub` = `"chemin"`), désinstallation (port de `Uninstaller.cs`
+     et de son test `CleanupCommand`) ;
+   - notifications Windows (AUMID `Hub.Desktop`, port de `Toasts.cs` et `ToastTests`) ;
+   - raccourci global (port de `TaskbarButton.ParseHotkey` + `HotkeyTests`, `IsFullscreen`) ;
+   - crochet souris bas niveau (port de `MouseHook.cs` + `MouseHookTests`).
+2. Mise à jour (port de `Updater.cs`) avec WinHTTP : vérification, téléchargement, SHA-256, `Hub.exe` → `Hub.exe.old`,
+   lancement avec `--updated`, attente du mutex 15 s, nettoyage ; port de `UpdaterLiveTests`.
+   **Compatibilité C# → Rust** : la version C# 1.0.x télécharge l'asset `Hub.exe`, vérifie `Hub.exe.sha256`,
+   puis lance le nouveau fichier avec `--updated`. Le Hub.exe Rust doit donc : garder ce nom, accepter `--updated`,
+   attendre la fermeture de l'ancien (mutex) et supprimer `Hub.exe.old`. Rien d'autre n'est nécessaire côté C#.
+   **Retour arrière** à concevoir : garder la version précédente (`Hub.exe.old`) tant que la nouvelle n'a pas
+   démarré correctement, et la remettre automatiquement si la nouvelle plante au démarrage.
+
+---
+
+## 8. Validation avant publication (aucune publication tant qu'une case est vide)
+
+- [ ] Toutes les fonctionnalités de la version C# présentes (inventaire §3 entièrement ✅)
+- [ ] Parité visuelle : captures de référence C# vs Rust, mêmes écrans / DPI / contenus figés, différences invisibles à l'œil
+- [ ] Profil d'un vrai utilisateur repris sans rien reconfigurer (y compris comptes et secrets)
+- [ ] Mise à jour réelle 1.0.x C# → Rust, puis retour arrière
+- [ ] Windows 10 et Windows 11
+- [ ] Mesures avant/après réelles (§6), aucune régression de fluidité ni de temps d'ouverture
+- [ ] Tous les tests C# portés + nouveaux tests ; `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `cargo build --release`, `cargo audit`
+- [ ] Tests d'utilisation prolongée (fuites mémoire)
+
+---
+
+## 9. Résultats des tests
+
+| Date | Commande | Résultat |
+|---|---|---|
+| 2026-12-15 | `cargo test` (hub-core) | 70 réussis, 0 échec |
+| 2026-12-15 | `cargo clippy --all-targets -- -D warnings` | aucun avertissement |
+| 2026-12-15 | `cargo fmt --check` | OK |
+| 2026-12-15 | `cargo audit` (40 dépendances) | aucune vulnérabilité connue |
+| 2026-12-15 | `dotnet test --filter RustCompat` | 2 réussis : la fixture est la sortie exacte du C#, et le C# relit un profil écrit par Rust sans perte |
+
+Tests C# portés en phase 1 : GeometryTests, SnappingTests (+ WidgetShape), LayoutStoreTests, LayoutTemplatesTests,
+MotionMathTests, GestureRecognizerTests, GestureSurfaceTests, UpdateInfoTests, ScreenTests (partie calcul),
+FixTests (partie profil), OptionsNumberTests, TextStyleTests (résolution et chargement), ReviewFixTests, SnapshotTests,
+LayoutOpsTests. Restent ceux liés à l'interface ou au système (phases 2 à 5).
+
+---
+
+## 10. Problèmes rencontrés et décisions
+
+| Date | Sujet | Décision |
+|---|---|---|
+| 2026-12-15 | Chaîne GNU : `dlltool` fourni par rustup ne trouve pas l'assembleur | passage à MSVC (Build Tools 2022 installés) |
+| 2026-12-15 | `System.Text.Json` refuse beaucoup de cas que `serde` accepte | lecture Rust volontairement plus tolérante, jamais l'inverse ; listé en §5 |
+| 2026-12-15 | L'historique annuler/rétablir C# gardait des références d'objets | instantanés par copie identifiés par `Id` ; même comportement, testé |
+| 2026-12-15 | Où faire la migration | dans la copie « amis » (`hub-app`), comme demandé ; la version personnelle (`H3hsyx/Hub`) recevra la même migration une fois validée (règle « toujours les deux versions ») |
+
+## 11. Commandes utiles
+
+```powershell
+cargo fmt --check; cargo clippy --all-targets -- -D warnings; cargo test
+dotnet test tests/Hub.Tests                       # tests C# (dont compatibilité avec les fichiers Rust)
+$env:HUB_WRITE_GOLDEN=1; cargo test --test profile  # régénérer la fixture « écrite par Rust »
+```

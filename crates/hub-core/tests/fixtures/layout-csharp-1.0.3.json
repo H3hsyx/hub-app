@@ -1,0 +1,106 @@
+{
+  "Widgets": [
+    {
+      "Id": "0915756c-1d2e-4c8f-9a3b-5e6f7a8b9c0d",
+      "Type": "clockweather",
+      "X": 0.01,
+      "Y": 0.8,
+      "W": 0.24,
+      "H": 0.11,
+      "Placement": {
+        "AnchorX": 0.01646090534979424,
+        "AnchorY": 0.8221596514760168,
+        "WidthDip": 616,
+        "HeightDip": 157.25559900462153,
+        "ViewportWidth": 2560,
+        "ViewportHeight": 1440
+      },
+      "Style": {
+        "LiquidGlass": null,
+        "Background": "#FFFFFF",
+        "Opacity": 0.08,
+        "CornerRadius": 18,
+        "Border": true,
+        "Shadow": false
+      },
+      "Options": {
+        "city": "Brest",
+        "lat": "48.39",
+        "lon": "-4.49",
+        "place": "Brest, Bretagne, France"
+      },
+      "TextStyles": {}
+    },
+    {
+      "Id": "1a2b3c4d-0000-4000-8000-000000000002",
+      "Type": "twitch",
+      "X": 0.7,
+      "Y": 0.1,
+      "W": 0.25,
+      "H": 0.3,
+      "Style": {
+        "LiquidGlass": null,
+        "Background": "#FFFFFF",
+        "Opacity": 0.08,
+        "CornerRadius": 18,
+        "Border": true,
+        "Shadow": false
+      },
+      "Options": {
+        "channels": "chaine-a\nchaine-b",
+        "clientId": "abc123",
+        "secret": "dpapi:AQAAANCMnd8BFdERjHoAwE/Cl\u002BsBAAAA"
+      },
+      "TextStyles": {}
+    },
+    {
+      "Id": "1a2b3c4d-0000-4000-8000-000000000003",
+      "Type": "clock",
+      "X": 0.4,
+      "Y": 0.08,
+      "W": 0.2,
+      "H": 0.14,
+      "Style": {
+        "LiquidGlass": true,
+        "Background": "#3FA9F5",
+        "Opacity": 0.2,
+        "CornerRadius": 22,
+        "Border": false,
+        "Shadow": true
+      },
+      "Options": {},
+      "TextStyles": {
+        "time": {
+          "Font": "Segoe UI Variable Display",
+          "Size": 40,
+          "Bold": null,
+          "Italic": null,
+          "Underline": null,
+          "Upper": null,
+          "Color": "#FFD54F",
+          "Opacity": null,
+          "Visible": null
+        }
+      }
+    }
+  ],
+  "Settings": {
+    "AdvancedGraphics": true,
+    "BlurRadius": 40,
+    "Dim": 0.35,
+    "OpenHotkey": "Win\u002BAlt\u002BH",
+    "GestureButton": "Middle",
+    "ButtonOffsetX": 0,
+    "ShowTaskbarButton": false,
+    "Quality": "Equilibre",
+    "GlassOpacity": 0.5,
+    "GlassRefraction": 0.8,
+    "GlassReflections": 0.8,
+    "GlassShadows": 1,
+    "GlassCornerRadius": 22,
+    "ReduceMotion": false,
+    "Snap": true,
+    "FirstRunDone": true,
+    "AutoUpdate": false
+  }
+}
