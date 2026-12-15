@@ -16,6 +16,7 @@ pub mod snapping;
 pub mod store;
 pub mod templates;
 pub mod text_style;
+pub mod theme;
 pub mod update;
 
 pub use layout::{HubLayout, HubSettings, TextStyle, WidgetInstance, WidgetPlacement, WidgetStyle};

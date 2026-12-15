@@ -18,13 +18,13 @@ ce qui est vérifié, et quelle est la prochaine étape.
 | 0 | Outils, branche, mesures de référence, ce document | ✅ fait (mesures « hub ouvert » encore à faire, voir §6) |
 | 1 | `hub-core` : profil, stockage, géométrie, magnétisme, historique, modèles, animations (calculs), geste, mises à jour (analyse), couleurs, styles de texte, DPAPI | ✅ fait, 70 tests Rust + 2 tests C# de compatibilité |
 | 2 | `hub-sys` : instance unique, démarrage auto, désinstallation, notifications Windows, raccourci global, crochet souris, mise à jour (WinHTTP, SHA-256, remplacement) et **retour arrière automatique** | ✅ fait, 16 tests + 3 tests réels contre GitHub |
-| 3 | Moteur de rendu : fenêtre, Direct3D 11 + Direct2D + DirectComposition + DirectWrite, capture d'écran, flou, verre liquide, réfraction, ombres, moteur d'animation | ⏳ prochaine étape |
+| 3 | Moteur de rendu : effets (verre, flou, réfraction, ombres, reflets, fond, barre de progression) + courbes d'animation | ⏳ en cours : effets ✅ (identiques à WPF, mesuré), animations ✅ ; reste fenêtre à l'écran, capture, boucle d'animation, mesures |
 | 4 | Hub : fenêtre principale, cartes (WidgetHost), mode édition, boîtes de dialogue (thème `Dark.xaml`), bouton de barre des tâches | à faire |
 | 5 | Widgets, un par un (voir §3) | à faire |
 | 6 | Parité visuelle (captures de référence + comparaison automatique), mesures, tests prolongés | à faire |
 | 7 | Publication : script Rust, mise à jour depuis la 1.0.x C#, retour arrière, suppression du code C# | à faire |
 
-**Prochaine étape à effectuer : phase 3** (détail en §7).
+**Prochaine étape à effectuer : fin de la phase 3 — la fenêtre à l'écran** (détail en §7).
 
 ---
 
@@ -35,7 +35,7 @@ Cargo.toml                 espace de travail
 crates/
   hub-core/                logique pure, sans interface, 100 % testée (fait)
   hub-sys/                 Windows : mutex, registre, raccourcis, crochet souris, notifications, mise à jour, retour arrière (fait)
-  hub-render/   (phase 3)  D3D11 + D2D1.1 (effets) + DirectComposition + DirectWrite + WIC ; verre, flou, animations
+  hub-render/               D3D11 + D2D1.1 (effets) + WIC : verre, flou, réfraction, fond, progression (fait) ; DirectComposition + DirectWrite (à venir)
   hub-widgets/  (phase 5)  un module par widget ; partie « données » testée séparément du dessin
   hub/          (phase 4)  l'exécutable Hub.exe : boucle de messages, fenêtre du hub, mode édition, dialogues
 src/Hub/ (C#)              conservé jusqu'à la validation complète, puis supprimé (phase 7)
@@ -87,8 +87,16 @@ Légende : ✅ migré et testé · ⏳ en cours · — à faire
 | TaskbarButton.ParseHotkey / IsFullscreen | `hub-sys/hotkey.rs`, `native.rs` | ✅ noms de touches WPF -> touches virtuelles |
 
 ### Fenêtres et rendu (`src/Hub/Windows`, `Themes/Dark.xaml`) — phases 3 et 4
-GlassTheme.cs, GlassBackdrop.cs, GlassRefraction.cs, LiquidGlassSurface.cs, GlassProgressBar.cs, GlassMotion.cs,
-HubMotion.cs, HubWindow.cs, WidgetHost.cs, TaskbarButton.cs, Dialogs.cs, Dark.xaml, Gestures/GestureController.cs : —
+| Fichier C# | Rust | État |
+|---|---|---|
+| GlassTheme.cs | `hub-core/theme.rs` | ✅ |
+| GlassBackdrop.cs | `hub-render/glass.rs` (`create_backdrop`) | ✅ écart max 2/255 avec WPF |
+| GlassRefraction.cs (GlassPixels, GlassRefraction) | `hub-render/glass.rs` | ✅ même calcul, mêmes arrondis |
+| LiquidGlassSurface.cs | `hub-render/glass.rs` (`draw_card`) | ✅ 6 scènes, écart moyen ≤ 0,18/255 |
+| GlassProgressBar.cs (dessin) | `hub-render/progress.rs` | ✅ 4 scènes, écart moyen ≤ 0,02/255 ; clic/glisser en phase 4 |
+| HubWindow.cs (fond flouté + assombri) | `hub-render/background.rs` | ✅ écart max 3/255 ; reste de HubWindow en phase 4 |
+| HubMotion.cs, GlassMotion.cs (courbes, durées) | `hub-core/motion.rs` | ✅ formules WPF (Cubic, Quadratic, Elastic) ; boutons de verre en phase 4 |
+| WidgetHost.cs, TaskbarButton.cs, Dialogs.cs, Dark.xaml, Gestures/GestureController.cs | — | phase 4 |
 
 Ce que fait le C# aujourd'hui (à reproduire fidèlement) :
 - **Fond du hub** : capture de l'écran, puis flou (`BlurEffect`, rayon réglable 0–100, animé à l'ouverture) et assombrissement (`Dim`).
@@ -184,8 +192,35 @@ Rien à comparer pour l'instant : l'exécutable Rust n'existe pas encore. **Aucu
 
 ---
 
-## 7. Prochaine étape détaillée (phase 3)
+## 7. Prochaine étape détaillée (fin de phase 3)
 
+1. Fenêtre plein écran par écran (sans bordure, toujours au-dessus, hors barre des tâches), chaîne d'échange
+   DirectComposition (`CreateSwapChainForComposition`, alpha prémultiplié), DPI par écran (Per-Monitor V2).
+2. Capture de l'écran sous la souris (BitBlt comme `Native.CaptureScreen`) -> `ID2D1Bitmap1`.
+3. Boucle d'animation pilotée par `DwmFlush`/vsync **seulement pendant une animation** ; aucune image sinon.
+4. Démonstration hors du hub réel : ouvrir/fermer avec l'animation d'ouverture (flou 0 -> 40 en 240 ms, quadratique)
+   et quelques cartes de verre sur la vraie capture ; mesurer mémoire, processeur, GPU et temps d'ouverture
+   contre la version C# (mêmes conditions). **Demander l'accord avant de lancer une fenêtre plein écran sur le PC.**
+5. Texte (DirectWrite, « Segoe UI Variable Text ») et icônes (`Icons.cs`) avec leurs images de référence C#.
+
+## Phase 3 — notes
+
+- Images de référence : `tests/Hub.Tests/RenderReferenceTests.cs` rend hors écran, avec le vrai code WPF, un faux bureau
+  (aucune donnée personnelle) puis chaque élément ; `crates/hub-render/tests/parity.rs` rend les mêmes scènes en Rust
+  et les compare pixel par pixel (écart max, écart moyen, part des pixels qui s'écartent de plus de 8/255).
+  Rendus Rust et cartes des écarts : `target/parity/`. Régénérer les références : `HUB_WRITE_REFERENCE=1 dotnet test --filter RenderReference`.
+- Seuil de validation : écart moyen < 2/255 et moins de 2 % de pixels au-delà de 8/255. Les seuls écarts visibles à ×8
+  sont l'anticrénelage du contour arrondi (1 pixel de large) : différence de rastériseur WPF / Direct2D.
+- Mesuré : le `BlurEffect` WPF correspond à un flou gaussien d'écart type = rayon / 3 (test `flou_calibre_sur_wpf`).
+- WPF mélange les dégradés en alpha non prémultiplié (un dégradé vers `Transparent` éclaircit) ; Direct2D en prémultiplié :
+  des arrêts intermédiaires calculés comme WPF reproduisent le résultat.
+- Vérifié aussi sur la vraie carte graphique (pas seulement WARP) : écart moyen ≤ 0,14/255.
+- Réfraction : même calcul processeur que le C# (une fois par carte et par ouverture). Passage en shader GPU possible
+  plus tard si les mesures le justifient.
+
+## Phase 2 — notes (terminée)
+
+Anciennes consignes de la phase 3 :
 1. Lire en entier `Windows/GlassTheme.cs`, `GlassBackdrop.cs`, `GlassRefraction.cs`, `LiquidGlassSurface.cs`, `GlassProgressBar.cs`,
    `GlassMotion.cs`, `HubMotion.cs`, `Themes/Dark.xaml` et la partie dessin de `HubWindow.cs`/`WidgetHost.cs`.
 2. Avant de dessiner quoi que ce soit en Rust : **captures de référence de la version C#** (hub ouvert, chaque widget,
@@ -244,6 +279,9 @@ Rien à comparer pour l'instant : l'exécutable Rust n'existe pas encore. **Aucu
 | 2026-12-15 | `cargo test` (hub-core + hub-sys) | 89 réussis, 0 échec |
 | 2026-12-15 | `HUB_LIVE_UPDATE=1 cargo test -p hub-sys --test live_update` | 3 réussis : 1.0.3 proposée à une 1.0.1/1.0.2, vrai téléchargement de 78 Mo vérifié et installé (fichier test), fichier altéré refusé sans rien changer |
 | 2026-12-15 | `cargo clippy --all-targets -D warnings`, `cargo fmt --check`, `cargo audit` (53 dépendances) | OK, aucune vulnérabilité |
+| 2026-12-15 | `cargo test` (hub-core + hub-sys + hub-render) | 103 réussis, 0 échec |
+| 2026-12-15 | `cargo test -p hub-render --test parity -- --nocapture` | parité WPF : verre dépoli max 2/255 ; 6 cartes moyen ≤ 0,18/255 (≤ 0,33 % de pixels > 8/255) ; progression ≤ 0,02/255 ; fond max 3/255 ; idem sur carte graphique |
+| 2026-12-15 | `dotnet test` | 366 réussis |
 
 Non exécutés (volontairement, ils modifieraient le PC réel) : écriture du démarrage auto dans le vrai registre,
 désinstallation réelle, affichage d'une vraie notification, rejeu d'un clic. Ils seront vérifiés avec l'exécutable complet (phase 4).
@@ -268,6 +306,8 @@ AutoStartTests, UninstallerTests. Restent ceux liés à l'interface et aux widge
 | 2026-12-15 | `windows` 0.101 est la dernière version, son API a beaucoup changé | `windows-sys` 0.59 pour Win32 et `windows` 0.61 pour WinRT, versions stables et bien connues ; montée de version à évaluer plus tard |
 | 2026-12-15 | Un mutex Windows appartient au fil qui l'a créé | `SingleInstance` n'est pas `Send` : créé et libéré sur le fil principal |
 | 2026-12-15 | Version minimale de Rust | 1.85 (fonctions `is_none_or` utilisées) ; compilé avec 1.100 |
+
+| 2026-12-15 | Comment valider « identique à l'œil » | références rendues par le vrai code WPF hors écran, comparaison automatique ; WARP pour des tests reproductibles + passe sur la vraie carte graphique |
 
 ## 11. Commandes utiles
 

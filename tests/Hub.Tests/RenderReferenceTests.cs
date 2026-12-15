@@ -1,0 +1,137 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Hub.Core;
+using Hub.Tests.Personnalisation;
+using Hub.Windows;
+
+namespace Hub.Tests;
+
+/// <summary>
+/// Images de reference de la version C# pour la migration Rust (parite visuelle) : rendues hors ecran,
+/// sur un fond synthetique (aucune donnee personnelle), toujours identiques. Le moteur Rust rend les memes scenes
+/// et les compare pixel par pixel (crates/hub-render). Regenerer : HUB_WRITE_REFERENCE=1 dotnet test --filter RenderReference
+/// </summary>
+public class RenderReferenceTests
+{
+    private static readonly string Output = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "crates", "hub-render", "tests", "reference"));
+    private static bool Enabled => Environment.GetEnvironmentVariable("HUB_WRITE_REFERENCE") == "1";
+    private const double Margin = 24; // les ombres depassent de la carte
+    private static readonly Size Screen = new(1920, 1080);
+
+    /// <summary>Faux bureau : degrade, formes colorees et « fenetres » claires avec des lignes de texte.</summary>
+    internal static BitmapSource SyntheticDesktop()
+    {
+        var v = new DrawingVisual();
+        using (var dc = v.RenderOpen())
+        {
+            dc.DrawRectangle(new LinearGradientBrush(Color.FromRgb(0x1B, 0x2A, 0x6B), Color.FromRgb(0x7A, 0x2E, 0x8E), 35), null, new Rect(Screen));
+            dc.DrawEllipse(new SolidColorBrush(Color.FromRgb(0xF2, 0x9E, 0x38)), null, new Point(420, 300), 260, 260);
+            dc.DrawEllipse(new SolidColorBrush(Color.FromRgb(0x2E, 0xC4, 0xB6)), null, new Point(1500, 760), 340, 220);
+            dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(0xF4, 0xF5, 0xF7)), null, new Rect(980, 120, 760, 460));
+            dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(0x2B, 0x2D, 0x31)), null, new Rect(980, 120, 760, 40));
+            for (var i = 0; i < 12; i++)
+                dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(0x30, 0x33, 0x3A)), null, new Rect(1010, 190 + i * 30, 300 + (i * 97 % 380), 10));
+            dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(0x10, 0x12, 0x18)), null, new Rect(0, 1032, 1920, 48)); // barre des taches
+        }
+        var bmp = new RenderTargetBitmap((int)Screen.Width, (int)Screen.Height, 96, 96, PixelFormats.Pbgra32);
+        bmp.Render(v);
+        bmp.Freeze();
+        return bmp;
+    }
+
+    /// <summary>Scenes de cartes ; les memes sont decrites cote Rust (tests/reference/scenes.json).</summary>
+    internal static readonly (string Name, Rect Card, WidgetStyle Style, bool Advanced, Point? Pointer)[] Scenes =
+    {
+        ("carte-verre", new Rect(200, 150, 360, 220), new WidgetStyle(), true, null),
+        ("carte-verre-fond-clair", new Rect(1100, 200, 420, 260), new WidgetStyle(), true, null),
+        ("carte-ombre-teinte", new Rect(1300, 650, 300, 180), new WidgetStyle { Background = "#3FA9F5", Opacity = 0.2, Shadow = true, Border = false, CornerRadius = 30 }, true, null),
+        ("carte-petite", new Rect(620, 560, 150, 110), new WidgetStyle(), true, null),
+        ("carte-sans-effets", new Rect(200, 600, 360, 220), new WidgetStyle(), false, null),
+        ("carte-survol", new Rect(200, 150, 360, 220), new WidgetStyle(), true, new Point(110, 70)),
+    };
+
+    private static void Save(BitmapSource b, string name)
+    {
+        Directory.CreateDirectory(Output);
+        var enc = new PngBitmapEncoder();
+        enc.Frames.Add(BitmapFrame.Create(b));
+        using var f = File.Create(Path.Combine(Output, name + ".png"));
+        enc.Save(f);
+    }
+
+    [Fact]
+    public void ImagesDeReference()
+    {
+        if (!Enabled) return;
+        Sta.Run(() =>
+        {
+            GlassTheme.Apply(new HubSettings { ReduceMotion = true }); // reflets sans animation : etat final immediat
+            var desktop = SyntheticDesktop();
+            Save(desktop, "bureau");
+            var backdrop = GlassBackdrop.Create(desktop, new DpiScale(1, 1));
+            Save(backdrop.Frosted, "verre-depoli");
+
+            foreach (var (name, card, style, advanced, pointer) in Scenes)
+            {
+                var surface = new LiquidGlassSurface { Width = card.Width, Height = card.Height, Margin = new Thickness(Margin) };
+                surface.ApplyStyle(style);
+                var sample = new Rect(card.X / Screen.Width, card.Y / Screen.Height, card.Width / Screen.Width, card.Height / Screen.Height);
+                surface.SetBackdrop(advanced ? backdrop : null, sample, advanced);
+                if (pointer is { } p) surface.SetPointer(p);
+                var root = new Grid { Background = Brushes.Transparent, Children = { surface } };
+                var size = new Size(card.Width + 2 * Margin, card.Height + 2 * Margin);
+                root.Measure(size);
+                root.Arrange(new Rect(size));
+                root.UpdateLayout();
+                var bmp = new RenderTargetBitmap((int)size.Width, (int)size.Height, 96, 96, PixelFormats.Pbgra32);
+                bmp.Render(root);
+                Save(bmp, name);
+            }
+
+            // fond du hub (HubWindow) : capture floutee puis assombrie, sur fond noir ; ouvert, et a mi-chemin du geste
+            foreach (var (name, progress) in new[] { ("fond-hub", 1.0), ("fond-hub-geste-50", 0.5) })
+            {
+                var settings = new HubSettings();
+                var image = new System.Windows.Controls.Image
+                {
+                    Source = desktop, Stretch = Stretch.Fill,
+                    Effect = new System.Windows.Media.Effects.BlurEffect { RenderingBias = System.Windows.Media.Effects.RenderingBias.Performance, Radius = Math.Clamp(settings.BlurRadius, 0, 100) * progress },
+                };
+                var dim = new System.Windows.Shapes.Rectangle { Fill = Brushes.Black, Opacity = Math.Clamp(settings.Dim, 0, 1) * progress };
+                var root = new Grid { Background = Brushes.Black, Children = { image, dim } };
+                root.Measure(Screen);
+                root.Arrange(new Rect(Screen));
+                root.UpdateLayout();
+                var bmp = new RenderTargetBitmap((int)Screen.Width, (int)Screen.Height, 96, 96, PixelFormats.Pbgra32);
+                bmp.Render(root);
+                Save(bmp, name);
+            }
+
+            foreach (var (name, progress, accent, advanced) in ProgressScenes)
+            {
+                var bar = new GlassProgressBar { Width = 300, Height = 20, Margin = new Thickness(Margin) };
+                bar.SetAppearance(accent, advanced);
+                bar.SetProgress(progress, animate: false);
+                var root = new Grid { Background = Brushes.Transparent, Children = { bar } };
+                var size = new Size(300 + 2 * Margin, 20 + 2 * Margin);
+                root.Measure(size);
+                root.Arrange(new Rect(size));
+                root.UpdateLayout();
+                var bmp = new RenderTargetBitmap((int)size.Width, (int)size.Height, 96, 96, PixelFormats.Pbgra32);
+                bmp.Render(root);
+                Save(bmp, name);
+            }
+        });
+    }
+
+    internal static readonly (string Name, double Progress, Color? Accent, bool Advanced)[] ProgressScenes =
+    {
+        ("progression-0", 0, null, true),
+        ("progression-40", 0.4, null, true),
+        ("progression-100-vert", 1.0, Color.FromRgb(0x1D, 0xB9, 0x54), true),
+        ("progression-40-simple", 0.4, null, false),
+    };
+}
