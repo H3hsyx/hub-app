@@ -211,10 +211,17 @@ après le raccourci. La première image est identique au bureau (l'animation par
 changement *visible* arrive pendant l'animation, pour les deux versions. Création de l'appareil graphique : 120 à 200 ms
 (pas comptée ci-dessus à froid, d'où 452 ms).
 
-Problèmes relevés par ces mesures (à corriger) :
-- la mémoire privée Rust monte à chaque ouverture (149 -> 168 -> 174 Mo une fois refermé) ;
-- après avoir rendu l'appareil graphique, 40 Mo restent (18 Mo dans le test isolé `examples/memoire.rs`) ;
-- ouverture à froid : créer l'appareil graphique dès le début du geste (pendant le glissé) ou en parallèle de la capture ;
+Problèmes relevés par ces mesures, et ce qui en est ressorti (`examples/memoire.rs`, 12 ouvertures sans fenêtre) :
+- « la mémoire monte à chaque ouverture » : **pas de fuite**. Elle monte pendant la première ouverture puis se stabilise
+  (palier ~150 Mo appareil graphique gardé, identique de la 4e à la 12e ouverture). Ce palier est la mémoire du pilote
+  graphique et les caches d'images intermédiaires de Direct2D. Corrigé en partie : `Gpu::clear_caches`
+  (`ID2D1Device::ClearResources` + vidage des commandes) à la fin de l'animation et à la fermeture, -30 à -40 Mo.
+  Par étape : capture seule ~90 Mo, + cartes ~17 Mo, + fond flouté animé ~55 Mo.
+- après avoir rendu l'appareil graphique, 18 à 40 Mo restent selon ce qui a été dessiné : mémoire gardée par le pilote
+  (NVIDIA) après destruction de l'appareil, hors de notre contrôle. Le mode de flou (vitesse / équilibré / qualité)
+  ne change pas la mémoire (mesuré) ; parité inchangée (max 4/255 dans les trois modes).
+- ouverture à froid : l'appareil graphique (120 à 200 ms) se crée maintenant sur un autre fil pendant la capture
+  (`Gpu::new_in_background`). Dans le hub, il pourra aussi démarrer dès l'appui du geste. **À remesurer.**
 - le C# garde 360 à 500 Mo privés une fois refermé après quelques ouvertures (106 Mo au démarrage).
 
 ---
@@ -226,9 +233,8 @@ que pendant une animation, appareil graphique gardé 30 s après fermeture puis 
 commandes : 76 -> 18 Mo), démonstration `examples/vitrine.rs`, mesures (§6).
 
 À faire :
-1. Trouver pourquoi la mémoire monte à chaque ouverture (caches d'effets/dégradés Direct2D ? bitmaps non libérées ?)
-   et pourquoi 40 Mo restent après libération ; vérifier sur 20 ouvertures.
-2. Ouverture à froid : appareil graphique créé pendant le geste / en parallèle de la capture.
+1. ✅ Mémoire à chaque ouverture : pas de fuite, palier réduit (voir §6). Remesurer avec `tools/mesure-ouverture.ps1`.
+2. ✅ Ouverture à froid : appareil graphique créé en parallèle de la capture. Remesurer.
 3. Texte (DirectWrite, « Segoe UI Variable Text ») et icônes (`Icons.cs`) avec leurs images de référence C#.
 
 Anciennes consignes :

@@ -112,12 +112,15 @@ fn main() -> Result<()> {
         if msg.message == WM_HOTKEY {
             opens += 1;
             let warm = gpu.is_some();
-            let device = match gpu.take() {
-                Some((g, _)) => g,
-                None => Gpu::new(false)?,
+            // à froid : l'appareil graphique se crée sur un autre fil pendant la capture de l'écran
+            let device: Box<dyn FnOnce() -> Result<Gpu>> = match gpu.take() {
+                Some((g, _)) => Box::new(move || Ok(g)),
+                None => {
+                    let pending = Gpu::new_in_background(false);
+                    Box::new(move || pending.join().expect("fil de l'appareil graphique"))
+                }
             };
-            open(&device, opens, warm)?;
-            gpu = Some((device, Instant::now()));
+            gpu = Some((open(device, opens, warm)?, Instant::now()));
             report("hub refermé (appareil gardé 30 s)");
             last = Instant::now();
         } else if msg.message == WM_TIMER {
@@ -140,7 +143,7 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-fn open(gpu: &Gpu, n: u32, warm: bool) -> Result<()> {
+fn open(get_gpu: Box<dyn FnOnce() -> Result<Gpu>>, n: u32, warm: bool) -> Result<Gpu> {
     let monitor = hub_sys::native::monitor_at_cursor();
     let cursor = hub_sys::native::cursor_position().unwrap_or_default();
     let scale = {
@@ -158,6 +161,9 @@ fn open(gpu: &Gpu, n: u32, warm: bool) -> Result<()> {
     let t_open = Instant::now();
     let capture = capture_screen(monitor).expect("capture de l'écran");
     let t_capture = t_open.elapsed();
+    let device = get_gpu()?;
+    let gpu = &device;
+    let t_gpu = t_open.elapsed();
     let settings = LayoutStore::default_path().map(|p| LayoutStore::new(p).load()).unwrap_or_else(hub_core::HubLayout::initial);
     let theme = GlassTheme::from_settings(&settings.settings);
     let capture_bitmap = gpu.bitmap(&capture)?;
@@ -281,6 +287,7 @@ fn open(gpu: &Gpu, n: u32, warm: bool) -> Result<()> {
         }
     }
     let anim_ms = anim_start.elapsed().as_secs_f64() * 1000.0;
+    gpu.clear_caches(); // l'image finale est affichée : les images intermédiaires du flou ne servent plus
     let fps = frames as f64 / (anim_ms / 1000.0);
 
     println!("--- ouverture {n} ({}) ---", if warm { "appareil graphique déjà prêt" } else { "à froid" });
@@ -291,6 +298,7 @@ fn open(gpu: &Gpu, n: u32, warm: bool) -> Result<()> {
         monitor.height,
         scale * 100.0
     );
+    println!("appareil graphique prêt          {:>7.1} ms", t_gpu.as_secs_f64() * 1000.0);
     println!("verre dépoli prêt                {:>7.1} ms", t_backdrop.as_secs_f64() * 1000.0);
     println!("{} cartes préparées              {:>7.1} ms", cards.len(), t_cards.as_secs_f64() * 1000.0);
     println!("première image à l'écran         {:>7.1} ms", t_first.as_secs_f64() * 1000.0);
@@ -321,6 +329,7 @@ fn open(gpu: &Gpu, n: u32, warm: bool) -> Result<()> {
     drop(surface);
     drop(backdrop);
     drop(capture_bitmap);
+    gpu.clear_caches();
     hub_sys::native::trim_working_set();
-    Ok(())
+    Ok(device)
 }

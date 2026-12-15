@@ -59,6 +59,23 @@ impl Gpu {
         }
     }
 
+    /// Création sur un autre fil, pendant que le fil principal capture l'écran (ouverture à froid plus rapide).
+    pub fn new_in_background(software: bool) -> std::thread::JoinHandle<Result<Gpu>> {
+        std::thread::spawn(move || Gpu::new(software))
+    }
+
+    /// Fin d'une ouverture ou fermeture : rend les images intermédiaires gardées en cache par Direct2D
+    /// et vide les commandes en attente (mesuré : -30 à -40 Mo sur le palier).
+    pub fn clear_caches(&self) {
+        // SAFETY: appels sans pointeur sur des objets possédés.
+        unsafe {
+            self.device.ClearResources(0);
+            if let Ok(ctx) = self.d3d.GetImmediateContext() {
+                ctx.Flush();
+            }
+        }
+    }
+
     pub fn bitmap(&self, img: &Image) -> Result<ID2D1Bitmap1> {
         // SAFETY: données de taille width*height*4, pas = width*4.
         unsafe {
