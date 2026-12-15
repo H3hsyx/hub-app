@@ -19,12 +19,15 @@ ce qui est vérifié, et quelle est la prochaine étape.
 | 1 | `hub-core` : profil, stockage, géométrie, magnétisme, historique, modèles, animations (calculs), geste, mises à jour (analyse), couleurs, styles de texte, DPAPI | ✅ fait, 70 tests Rust + 2 tests C# de compatibilité |
 | 2 | `hub-sys` : instance unique, démarrage auto, désinstallation, notifications Windows, raccourci global, crochet souris, mise à jour (WinHTTP, SHA-256, remplacement) et **retour arrière automatique** | ✅ fait, 16 tests + 3 tests réels contre GitHub |
 | 3 | Moteur de rendu : effets, courbes d'animation, fenêtre à l'écran (DirectComposition), capture, boucle d'animation, texte, icônes | ✅ fait, comparé à WPF et mesuré (§6) |
-| 4 | Hub : fenêtre principale, cartes, mode édition, boîtes de dialogue, geste, raccourci, bouton de barre des tâches | ⏳ en cours : `Hub.exe` démarre, s'ouvre (raccourci, geste avec aperçu), cartes, reflet sous la souris, mode édition complet, fermeture ; reste dialogues, menu des cartes, bouton de barre des tâches, mises à jour à l'écran |
-| 5 | Widgets, un par un (voir §3) | à faire |
+| 4 | Hub : fenêtre principale, cartes, mode édition, boîtes de dialogue, geste, raccourci, bouton de barre des tâches | ✅ fait : tout `HubWindow`, `WidgetHost`, `TaskbarButton`, `GestureController`, `App` et les 7 boîtes de dialogue ; seuls les onglets « Texte » et « Options » des réglages d'une carte attendent les widgets |
+| 5 | Widgets, un par un (voir §3) | ⏳ prochaine étape |
 | 6 | Parité visuelle (captures de référence + comparaison automatique), mesures, tests prolongés | à faire |
 | 7 | Publication : script Rust, mise à jour depuis la 1.0.x C#, retour arrière, suppression du code C# | à faire |
 
-**Prochaine étape à effectuer : fin de la phase 4 — bouton de barre des tâches, changement de DPI / d'écran** (détail en §7).
+**Prochaine étape à effectuer : phase 5 — les widgets, un par un** (méthode en §7).
+
+Fin de phase 4 : bouton de la barre des tâches (option, image confiée à Windows, aucun appareil graphique gardé),
+changement de résolution / de zoom / d'écran pendant que le hub est ouvert (il se refait sur l'écran actuel).
 
 Fait aussi : fenêtre de réglages d'une carte (clic droit > Réglages), onglet « Carte » complet (verre liquide, fond par
 pastille ou code #RRGGBB, transparence, coins, bordure, ombre), appliqué en direct, Annuler / ✕ / Échap remettent tout
@@ -272,7 +275,21 @@ Problèmes relevés par ces mesures, et ce qui en est ressorti (`examples/memoir
 
 ---
 
-## 7. Prochaine étape détaillée (suite de la phase 4)
+## 7. Prochaine étape détaillée (phase 5 : les widgets)
+
+Méthode, pour chaque widget (ordre conseillé : Horloge, Météo, Horloge et météo, Calendrier, Minuteur, Notes, Sites,
+Applications, Lanceur, Volume et système, Mon PC, Notifications, Musique, Spotify, Paroles, YouTube, Twitch) :
+1. Lire le fichier C# du widget et ses tests (`tests/Hub.Tests/Widgets/`), porter la partie « données » dans `hub-core`
+   (ou un module `widgets`) avec ses tests.
+2. Images de référence C# : le vrai widget dans un vrai `WidgetHost`, contenus figés (heure, données factices, pas de
+   réseau), tailles compacte / moyenne / grande (Smart Resize), avec ses parties de texte.
+3. Dessin Rust avec le moteur (`ui.rs` + texte + icônes), comparé ; parties de texte (`TextParts`) -> onglet « Texte » ;
+   vue d'options -> onglet « Options » des réglages d'une carte.
+4. Sources de données Windows (WinRT : musique, notifications ; WASAPI : visualiseur ; PDH : Mon PC…) sur des fils
+   à part, arrêtées quand le hub est fermé (`Pause`/`Resume` du C#), sans travail quand le hub est fermé.
+5. Un widget qui plante affiche une carte d'erreur, le hub continue.
+
+## Ancienne étape (suite de la phase 4, faite)
 
 Fait : crate `hub` (`Hub.exe`, 0,66 Mo). Garde de développement : sans `--essai` l'exe affiche un message et s'arrête ;
 en mode essai il travaille sur une copie du profil (`%TEMP%\hub-essai\layout.json`, recopiée à chaque lancement),

@@ -375,6 +375,11 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         }
         // curseurs : main sur les boutons, déplacer / redimensionner en mode édition
         WM_SETCURSOR if (lparam.0 & 0xFFFF) as u32 == HTCLIENT => with_app(|a| a.set_cursor()).unwrap_or(false),
+        // résolution, zoom ou écran changés pendant que le hub est ouvert : il se refait sur l'écran actuel
+        WM_DISPLAYCHANGE | WM_DPICHANGED => {
+            guarded(|a| a.on_display_change());
+            msg == WM_DPICHANGED
+        }
         WM_CAPTURECHANGED => {
             guarded(|a| a.on_mouse_up());
             false
@@ -1387,6 +1392,28 @@ impl App {
         self.close();
         // SAFETY: fin de la boucle de messages.
         unsafe { PostQuitMessage(0) };
+    }
+
+    // ---------------- écrans ----------------
+
+    /// Comme `DpiChanged` du C# : la fenêtre reprend les dimensions physiques de l'écran (nouvelle capture, nouveau
+    /// zoom), les cartes sont replacées. Écran débranché : le hub s'ouvre sur celui où est la souris.
+    fn on_display_change(&mut self) -> Result<()> {
+        if let Some(b) = self.taskbar.as_mut() {
+            b.taskbar_created(self.layout.settings.button_offset_x)?;
+        }
+        if !self.open.load(Ordering::Relaxed) || self.drag.is_some() || !self.forms.is_empty() || self.picker.is_some() {
+            return Ok(());
+        }
+        let edit = self.edit;
+        self.close();
+        // le hub se rouvre sans animation sur l'écran actuel, comme s'il ne s'était pas fermé
+        self.open_hub(None, false)?;
+        if edit {
+            self.set_edit_mode(true);
+            self.redraw()?;
+        }
+        Ok(())
     }
 
     // ---------------- bouton de la barre des tâches ----------------
