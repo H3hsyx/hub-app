@@ -11,21 +11,17 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{SetFocus, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-pub const ITEMS: [(&str, bool); 4] = [("Réglages", false), ("Dupliquer", false), ("Mettre devant", false), ("Retirer", true)];
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Choice {
-    Settings,
-    Duplicate,
-    Front,
-    Remove,
-}
+/// Menu d'une carte.
+pub const CARD_ITEMS: &[(&str, bool)] = &[("Réglages", false), ("Dupliquer", false), ("Mettre devant", false), ("Retirer", true)];
+/// Menu du bouton de la barre des tâches (`TaskbarButton`).
+pub const TASKBAR_ITEMS: &[(&str, bool)] = &[("Réglages du hub…", false), ("Quitter", false)];
 
 pub enum Action {
     None,
     Redraw,
     Close,
-    Chosen(Choice),
+    /// entrée choisie (son rang)
+    Chosen(usize),
 }
 
 pub struct MenuWindow {
@@ -33,13 +29,22 @@ pub struct MenuWindow {
     surface: Surface,
     scale: f32,
     hover: Option<usize>,
-    /// carte visée
+    /// carte visée (vide pour le menu du bouton de la barre des tâches)
     pub target: String,
+    items: &'static [(&'static str, bool)],
 }
 
 impl MenuWindow {
-    pub fn open(owner: HWND, wndproc: WNDPROC, at_px: Point, scale: f32, target: String, gpu: &Gpu) -> Result<Self> {
-        let size = Menu { items: &ITEMS, hover: None }.size();
+    pub fn open(
+        owner: HWND,
+        wndproc: WNDPROC,
+        at_px: Point,
+        scale: f32,
+        target: String,
+        items: &'static [(&'static str, bool)],
+        gpu: &Gpu,
+    ) -> Result<Self> {
+        let size = Menu { items, hover: None }.size();
         let (w, h) = ((size.width * scale as f64).ceil() as u32, (size.height * scale as f64).ceil() as u32);
         // SAFETY: classe et fenêtre du menu, détenue par la fenêtre du hub, posée à la souris.
         let hwnd = unsafe {
@@ -67,7 +72,7 @@ impl MenuWindow {
                 None,
             )?
         };
-        let m = MenuWindow { hwnd, surface: Surface::new(gpu, hwnd, w, h, scale)?, scale, hover: None, target };
+        let m = MenuWindow { hwnd, surface: Surface::new(gpu, hwnd, w, h, scale)?, scale, hover: None, target, items };
         m.draw(gpu)?;
         // SAFETY: affichage et clavier pour le menu.
         unsafe {
@@ -79,7 +84,7 @@ impl MenuWindow {
     }
 
     pub fn draw(&self, gpu: &Gpu) -> Result<()> {
-        let menu = Menu { items: &ITEMS, hover: self.hover };
+        let menu = Menu { items: self.items, hover: self.hover };
         self.surface.frame(gpu, |dc| {
             // SAFETY: fond transparent autour des coins arrondis.
             unsafe { dc.Clear(Some(&windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F::default())) };
@@ -94,7 +99,7 @@ impl MenuWindow {
         };
         Some(match msg {
             WM_MOUSEMOVE => {
-                let hover = Menu { items: &ITEMS, hover: None }.item_at(p());
+                let hover = Menu { items: self.items, hover: None }.item_at(p());
                 if hover == self.hover {
                     Action::None
                 } else {
@@ -102,12 +107,9 @@ impl MenuWindow {
                     Action::Redraw
                 }
             }
-            WM_LBUTTONUP => match (Menu { items: &ITEMS, hover: None }).item_at(p()) {
-                Some(0) => Action::Chosen(Choice::Settings),
-                Some(1) => Action::Chosen(Choice::Duplicate),
-                Some(2) => Action::Chosen(Choice::Front),
-                Some(3) => Action::Chosen(Choice::Remove),
-                _ => Action::None,
+            WM_LBUTTONUP => match (Menu { items: self.items, hover: None }).item_at(p()) {
+                Some(i) => Action::Chosen(i),
+                None => Action::None,
             },
             WM_KEYDOWN if wparam.0 as u16 == VK_ESCAPE.0 => Action::Close,
             // clic ailleurs : le menu perd la main et se ferme

@@ -5,8 +5,9 @@
 //! attend (GetMessage). Pendant une animation seulement, une image par rafraîchissement de l'écran.
 
 use crate::form_window::{Event, FormWindow};
-use crate::menu::{self, Choice, MenuWindow};
+use crate::menu::{self, MenuWindow, CARD_ITEMS, TASKBAR_ITEMS};
 use crate::picker::{self, PickerDialog};
+use crate::taskbar::TaskbarButton;
 use crate::view::{self, Anim, Button, CardView, Painter};
 use crate::Config;
 use hub_core::geometry::{from_viewport, MIN_WIDGET_SIZE_DIP};
@@ -129,6 +130,9 @@ pub struct App {
     menu: Option<MenuWindow>,
     /// boîtes de dialogue à formulaire ouvertes, la dernière au-dessus (désinstaller s'ouvre sur les réglages)
     forms: Vec<(FormKind, FormWindow)>,
+    /// bouton de la barre des tâches (option des réglages, caché par défaut)
+    taskbar: Option<TaskbarButton>,
+    taskbar_created: u32,
 }
 
 enum FormKind {
@@ -244,9 +248,12 @@ pub fn run(config: Config) -> Result<()> {
         picker: None,
         menu: None,
         forms: Vec::new(),
+        taskbar: None,
+        taskbar_created: crate::taskbar::taskbar_created_message(),
     };
     app.register_hotkey();
     app.start_hook();
+    app.update_taskbar_button()?;
     if app.config.touches_system {
         app.first_run();
         // vérification discrète 15 s après le démarrage, puis une fois par jour
@@ -292,6 +299,20 @@ fn guarded(f: impl FnOnce(&mut App) -> Result<()>) {
             crate::log_error(a.config.layout_path.parent().unwrap_or(std::path::Path::new(".")), &e);
             a.close();
         });
+    }
+}
+
+extern "system" fn taskbar_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let mut handled = false;
+    guarded(|a| {
+        handled = a.on_taskbar(msg)?;
+        Ok(())
+    });
+    if handled {
+        LRESULT(0)
+    } else {
+        // SAFETY: traitement par défaut.
+        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
     }
 }
 
@@ -1322,6 +1343,7 @@ impl App {
         if let Some(h) = &self.hook {
             h.set_button(HookButton::from_setting(&self.layout.settings.gesture_button));
         }
+        self.update_taskbar_button()?;
         // effets avancés réactivés : le verre se prépare sur la capture déjà affichée
         self.ensure_backdrop()?;
         self.save();
@@ -1367,6 +1389,71 @@ impl App {
         unsafe { PostQuitMessage(0) };
     }
 
+    // ---------------- bouton de la barre des tâches ----------------
+
+    /// Bouton affiché ou retiré selon le réglage ; décalage appliqué.
+    fn update_taskbar_button(&mut self) -> Result<()> {
+        let offset = self.layout.settings.button_offset_x;
+        if self.layout.settings.show_taskbar_button {
+            if self.taskbar.is_none() {
+                self.taskbar = Some(TaskbarButton::new(Some(taskbar_proc))?);
+            }
+            if let Some(b) = self.taskbar.as_mut() {
+                b.show(offset)?;
+            }
+        } else if let Some(b) = self.taskbar.as_mut() {
+            b.hide();
+        }
+        Ok(())
+    }
+
+    fn on_taskbar(&mut self, msg: u32) -> Result<bool> {
+        let offset = self.layout.settings.button_offset_x;
+        let open = self.open.load(Ordering::Relaxed);
+        match msg {
+            WM_LBUTTONUP => self.toggle()?,
+            WM_RBUTTONUP => {
+                if let Some(m) = self.menu.take() {
+                    m.destroy();
+                }
+                let at = hub_sys::native::cursor_position().unwrap_or_default();
+                let scale = dpi_scale(at);
+                let hwnd = self.taskbar.as_ref().map_or(self.hwnd, |b| b.hwnd);
+                let gpu = self.gpu()?;
+                self.menu = Some(MenuWindow::open(hwnd, Some(dialog_proc), at, scale, String::new(), TASKBAR_ITEMS, gpu)?);
+            }
+            WM_TIMER => {
+                if let Some(b) = self.taskbar.as_mut() {
+                    b.keep_alive(open, offset)?;
+                }
+            }
+            m if m == self.taskbar_created => {
+                if let Some(b) = self.taskbar.as_mut() {
+                    b.taskbar_created(offset)?; // explorateur redémarré
+                }
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    /// Menu du bouton : « Réglages du hub… » ouvre le hub puis ses réglages ; « Quitter » ferme l'application.
+    fn on_taskbar_menu(&mut self, choice: usize) -> Result<()> {
+        match choice {
+            0 => {
+                if !self.open.load(Ordering::Relaxed) {
+                    self.open_hub(None, true)?;
+                }
+                self.open_form(FormKind::HubSettings)
+            }
+            1 => {
+                self.quit();
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
     // ---------------- menu du clic droit ----------------
 
     fn on_right_click(&mut self, p_px: Point) -> Result<()> {
@@ -1383,7 +1470,7 @@ impl App {
         let at = Point { x: monitor.x + p_px.x, y: monitor.y + p_px.y };
         let hwnd = self.hwnd;
         let gpu = self.gpu()?;
-        self.menu = Some(MenuWindow::open(hwnd, Some(dialog_proc), at, scale, target, gpu)?);
+        self.menu = Some(MenuWindow::open(hwnd, Some(dialog_proc), at, scale, target, CARD_ITEMS, gpu)?);
         Ok(())
     }
 
@@ -1403,6 +1490,10 @@ impl App {
             menu::Action::Chosen(choice) => {
                 let target = m.target.clone();
                 m.destroy();
+                if target.is_empty() {
+                    // menu du bouton de la barre des tâches
+                    return self.on_taskbar_menu(choice).map(|_| true);
+                }
                 self.focus_hub();
                 self.on_menu_choice(choice, &target)?;
             }
@@ -1410,16 +1501,16 @@ impl App {
         Ok(handled)
     }
 
-    fn on_menu_choice(&mut self, choice: Choice, id: &str) -> Result<()> {
+    fn on_menu_choice(&mut self, choice: usize, id: &str) -> Result<()> {
         match choice {
-            Choice::Duplicate => {
+            1 => {
                 let Some(index) = self.layout.widgets.iter().position(|w| w.id == id) else { return Ok(()) };
                 let copy = hub_core::ops::duplicate(&mut self.layout, index).clone();
                 self.show_new_card(&copy)?;
                 self.commit();
                 self.redraw()
             }
-            Choice::Front => {
+            2 => {
                 // l'ordre de la liste est l'ordre d'empilement : le dernier est devant
                 hub_core::ops::bring_to_front(&mut self.layout, id);
                 if let Some(i) = self.cards.iter().position(|c| c.id == id) {
@@ -1429,15 +1520,16 @@ impl App {
                 self.save();
                 self.redraw()
             }
-            Choice::Remove => match self.cards.iter().position(|c| c.id == id) {
+            3 => match self.cards.iter().position(|c| c.id == id) {
                 Some(i) => self.remove(i),
                 None => Ok(()),
             },
-            Choice::Settings => {
+            0 => {
                 let Some(w) = self.layout.widgets.iter().find(|w| w.id == id) else { return Ok(()) };
                 let snapshot = hub_core::ops::WidgetSnapshot::take(w);
                 self.open_form(FormKind::WidgetSettings { id: id.to_owned(), snapshot })
             }
+            _ => Ok(()),
         }
     }
 

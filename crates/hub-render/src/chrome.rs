@@ -227,3 +227,14 @@ pub fn draw_edit_bar(gpu: &Gpu, viewport: Size, opacity: f64, enabled: [bool; 2]
     }
     Ok(())
 }
+
+/// Bouton de la barre des tâches (`TaskbarButton`) : Border de 24 en (4,4) dans 32 × 32, bleu, coins 7,
+/// contour blanc translucide de 1,5 (fond à l'intérieur du contour, contour centré à 0,75 du bord).
+pub fn draw_taskbar_button(gpu: &Gpu) -> Result<()> {
+    // SAFETY: dessin pendant BeginDraw.
+    unsafe {
+        gpu.dc.FillRoundedRectangle(&rounded(rect(5.5, 5.5, 21.0, 21.0), 6.25), &solid(&gpu.dc, rgba(255, 0x3F, 0xA9, 0xF5))?);
+        gpu.dc.DrawRoundedRectangle(&rounded(rect(4.75, 4.75, 22.5, 22.5), 7.0), &solid(&gpu.dc, rgba(0x99, 0xFF, 0xFF, 0xFF))?, 1.5, None);
+    }
+    Ok(())
+}

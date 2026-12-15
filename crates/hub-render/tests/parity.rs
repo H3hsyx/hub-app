@@ -439,3 +439,14 @@ fn reglages_carte_comme_wpf() {
         assert!(d.mean < 2.0 && d.visible < 0.05, "{name} : rendu trop différent de WPF : {d:?}");
     }
 }
+
+#[test]
+fn bouton_barre_des_taches_comme_wpf() {
+    let gpu = Gpu::new(true).unwrap();
+    let expected = reference("bouton-barre");
+    let actual = gpu.render(32, 32, |_| hub_render::chrome::draw_taskbar_button(&gpu)).unwrap();
+    let d = report_fine("bouton-barre", &actual, &expected);
+    // image de 32 × 32 : le contour arrondi y fait un pixel sur huit, la part de pixels qui diffèrent n'a plus de sens ;
+    // on exige un écart moyen faible et aucun écart lissé visible (planche agrandie ×8 identique à l'œil)
+    assert!(d.mean < 2.0 && d.max < 32, "bouton de la barre des tâches trop différent de WPF : {d:?}");
+}

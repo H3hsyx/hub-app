@@ -150,6 +150,15 @@ public class RenderReferenceTests
                 RenderElement(new Grid { Background = Brushes.Transparent, Children = { host } }, new Size(348, 228), name);
             }
 
+            // bouton de la barre des taches (TaskbarButton) : carre bleu de 24 dans 32
+            RenderElement(new Grid
+            {
+                Background = Brushes.Transparent, Width = 32, Height = 32,
+                Children = { new Border { Width = 24, Height = 24, CornerRadius = new CornerRadius(7),
+                    Background = new SolidColorBrush(Color.FromRgb(0x3F, 0xA9, 0xF5)),
+                    BorderBrush = new SolidColorBrush(Color.FromArgb(0x99, 0xFF, 0xFF, 0xFF)), BorderThickness = new Thickness(1.5) } },
+            }, new Size(32, 32), "bouton-barre");
+
             // barre « Mode edition » (HubWindow.BuildEditBar) avec le style de bouton de Dark.xaml
             foreach (var (name, canUndo) in new[] { ("edition-barre", false), ("edition-barre-annuler", true) })
                 RenderElement(new Grid { Background = Brushes.Transparent, Width = 900, Height = 70, UseLayoutRounding = true, Children = { EditBar(canUndo) } }, new Size(900, 70), name); // comme HubWindow

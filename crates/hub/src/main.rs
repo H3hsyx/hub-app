@@ -10,6 +10,7 @@ mod app;
 mod form_window;
 mod menu;
 mod picker;
+mod taskbar;
 mod view;
 
 use hub_core::LayoutStore;

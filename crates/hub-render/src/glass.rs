@@ -21,7 +21,7 @@ fn round(v: f64) -> f64 {
     v.round_ties_even() // comme Math.Round en C#
 }
 
-pub(crate) fn rgba(a: u8, r: u8, g: u8, b: u8) -> D2D1_COLOR_F {
+pub fn rgba(a: u8, r: u8, g: u8, b: u8) -> D2D1_COLOR_F {
     D2D1_COLOR_F { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a: a as f32 / 255.0 }
 }
 
@@ -29,7 +29,7 @@ pub fn rf(r: Rect) -> D2D_RECT_F {
     D2D_RECT_F { left: r.x as f32, top: r.y as f32, right: r.right() as f32, bottom: r.bottom() as f32 }
 }
 
-pub(crate) fn rounded(r: Rect, radius: f64) -> D2D1_ROUNDED_RECT {
+pub fn rounded(r: Rect, radius: f64) -> D2D1_ROUNDED_RECT {
     D2D1_ROUNDED_RECT { rect: rf(r), radiusX: radius as f32, radiusY: radius as f32 }
 }
 
@@ -65,7 +65,7 @@ pub(crate) fn stops(dc: &ID2D1DeviceContext, wpf: &[(f32, [u8; 4])]) -> Result<I
     unsafe { rt.CreateGradientStopCollection(&out, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP) }
 }
 
-pub(crate) fn solid(dc: &ID2D1DeviceContext, c: D2D1_COLOR_F) -> Result<ID2D1SolidColorBrush> {
+pub fn solid(dc: &ID2D1DeviceContext, c: D2D1_COLOR_F) -> Result<ID2D1SolidColorBrush> {
     // SAFETY: couleur valide.
     unsafe { dc.CreateSolidColorBrush(&c, None) }
 }
