@@ -2,7 +2,7 @@
 //! comparées pixel par pixel aux images de référence rendues par WPF (`tests/reference/*.png`).
 //! Les rendus Rust et les cartes des écarts (×8) sont écrits dans `target/parity/` pour inspection.
 use hub_core::color::Color;
-use hub_core::primitives::{pt, rect};
+use hub_core::primitives::{pt, rect, size};
 use hub_core::theme::GlassTheme;
 use hub_core::{HubSettings, Point, Rect, WidgetStyle};
 use hub_render::compare::{diff, diff_image, diff_smoothed, Diff};
@@ -290,5 +290,33 @@ fn cartes_sans_verre_comme_wpf() {
             .unwrap();
         let d = report(name, &actual, &expected);
         assert!(d.mean < 2.0 && d.visible < 0.02, "{name} : rendu trop différent de WPF : {d:?}");
+    }
+}
+
+#[test]
+fn mode_edition_comme_wpf() {
+    use hub_render::chrome::{draw_edit_bar, draw_grip, draw_outline, draw_remove_button};
+    let gpu = Gpu::new(true).unwrap();
+    let mut results = Vec::new();
+    for (name, overlap) in [("edition-carte", false), ("edition-carte-chevauche", true)] {
+        let expected = reference(name);
+        let card = rect(24.0, 24.0, 300.0, 180.0);
+        let actual = gpu
+            .render(expected.width, expected.height, |_| {
+                draw_outline(&gpu, card, 22.0, overlap, 1.0)?;
+                draw_grip(&gpu, card, 0.66)?;
+                draw_remove_button(&gpu, card, 1.0)
+            })
+            .unwrap();
+        results.push((name, report_fine(name, &actual, &expected)));
+    }
+    for (name, can_undo) in [("edition-barre", false), ("edition-barre-annuler", true)] {
+        let expected = reference(name);
+        let actual =
+            gpu.render(expected.width, expected.height, |_| draw_edit_bar(&gpu, size(900.0, 70.0), 1.0, [can_undo, false], None)).unwrap();
+        results.push((name, report_fine(name, &actual, &expected)));
+    }
+    for (name, d) in results {
+        assert!(d.mean < 2.0 && d.visible < 0.05, "{name} : rendu trop différent de WPF : {d:?}");
     }
 }

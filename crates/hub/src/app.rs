@@ -1,18 +1,22 @@
-//! L'application résidente : boucle de messages unique, raccourci, geste, ouverture / fermeture du hub.
-//! Ports de `App.xaml.cs`, `HubWindow.cs` (ouverture, fermeture, aperçu du geste) et `GestureController.cs`.
+//! L'application résidente : boucle de messages unique, raccourci, geste, ouverture / fermeture du hub, mode édition.
+//! Ports de `App.xaml.cs`, `HubWindow.cs`, `WidgetHost.cs` (souris, édition) et `GestureController.cs`.
 //!
 //! Hub fermé : aucune fenêtre affichée, aucune image dessinée, aucune minuterie de dessin ; la boucle de messages
 //! attend (GetMessage). Pendant une animation seulement, une image par rafraîchissement de l'écran.
 
-use crate::view::{self, Button, CardView};
+use crate::view::{self, Anim, Button, CardView, Painter};
 use crate::Config;
+use hub_core::geometry::{from_viewport, MIN_WIDGET_SIZE_DIP};
 use hub_core::gesture::{is_surface, preview_progress, GestureRecognizer, GestureResult};
-use hub_core::motion::{appear, parallax, Easing, Tween};
-use hub_core::primitives::{size, Point, Rect, Size, Vector};
-use hub_core::theme::GlassTheme;
+use hub_core::history::{LayoutHistory, LayoutSnapshot};
+use hub_core::motion::{appear, parallax, timing, Easing, Tween};
+use hub_core::primitives::{rect, size, Point, Rect, Size, Vector};
+use hub_core::snapping::{overlaps, snap_with};
+use hub_core::theme::{GlassTheme, WIDGET_GAP};
 use hub_core::{HubLayout, LayoutStore};
 use hub_render::background::{draw_background, levels};
 use hub_render::capture::capture_screen;
+use hub_render::chrome::{draw_edit_bar, draw_guides, edit_bar_layout, grip_rect, remove_button_rect, EditAction};
 use hub_render::glass::{create_backdrop, Backdrop};
 use hub_render::surface::Surface;
 use hub_render::Gpu;
@@ -29,7 +33,10 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
-use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, SetFocus, UnregisterHotKey, HOT_KEY_MODIFIERS, VK_ESCAPE};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, RegisterHotKey, ReleaseCapture, SetCapture, SetFocus, UnregisterHotKey, HOT_KEY_MODIFIERS, VK_CONTROL, VK_ESCAPE, VK_MENU,
+    VK_SHIFT,
+};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const WM_GESTURE_PRESS: u32 = WM_APP + 1;
@@ -70,12 +77,21 @@ struct Screen {
     shown: bool,
 }
 
+/// Carte saisie en mode édition : déplacement, ou redimensionnement par la poignée.
+struct Drag {
+    id: String,
+    start: Point,
+    start_rect: Rect,
+    resize: bool,
+}
+
 pub struct App {
     config: Config,
     hwnd: HWND,
     store: LayoutStore,
     layout: HubLayout,
     theme: GlassTheme,
+    history: LayoutHistory,
     gpu: Option<Gpu>,
     gpu_pending: Option<JoinHandle<Result<Gpu>>>,
     gpu_idle_since: Option<Instant>,
@@ -83,12 +99,18 @@ pub struct App {
     backdrop: Option<Backdrop>,
     cards: Vec<CardView>,
     open: Arc<AtomicBool>,
-    anim: Option<(Instant, f64, bool)>, // début, fin (ms), animation du fond
+    anim: Option<(Instant, f64, bool)>, // ouverture : début, fin (ms), animation du fond
+    t0: Instant,
     parallax: Vector,
     preview: Option<Preview>,
     hook: Option<MouseHook>,
     hook_state: Arc<Mutex<HookState>>,
     grace_timer: usize,
+    edit: bool,
+    bar: Anim,
+    bar_hover: Option<EditAction>,
+    drag: Option<Drag>,
+    guides: (Vec<f64>, Vec<f64>),
 }
 
 thread_local! {
@@ -102,6 +124,11 @@ fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
 fn tick() -> i32 {
     // SAFETY: appel sans pointeur.
     unsafe { GetTickCount() as i32 }
+}
+
+fn key_down(vk: u16) -> bool {
+    // SAFETY: lecture de l'état d'une touche.
+    unsafe { GetKeyState(vk as i32) < 0 }
 }
 
 fn dpi_scale(p: Point) -> f32 {
@@ -144,12 +171,14 @@ pub fn run(config: Config) -> Result<()> {
     let mut store = LayoutStore::new(&config.layout_path);
     let layout = store.load();
     let theme = GlassTheme::from_settings(&layout.settings);
+    let history = LayoutHistory::new(LayoutSnapshot::capture(&layout.widgets));
     let mut app = App {
         config,
         hwnd,
         store,
         layout,
         theme,
+        history,
         gpu: None,
         gpu_pending: None,
         gpu_idle_since: None,
@@ -158,11 +187,17 @@ pub fn run(config: Config) -> Result<()> {
         cards: Vec::new(),
         open: Arc::new(AtomicBool::new(false)),
         anim: None,
+        t0: Instant::now(),
         parallax: Vector::default(),
         preview: None,
         hook: None,
         hook_state: Arc::new(Mutex::new(HookState::default())),
         grace_timer: 0,
+        edit: false,
+        bar: Anim::new(0.0),
+        bar_hover: None,
+        drag: None,
+        guides: (Vec::new(), Vec::new()),
     };
     app.register_hotkey();
     app.start_hook();
@@ -174,7 +209,7 @@ pub fn run(config: Config) -> Result<()> {
 
     let mut msg = MSG::default();
     loop {
-        let animating = with_app(|a| a.anim.is_some()).unwrap_or(false);
+        let animating = with_app(|a| a.animating()).unwrap_or(false);
         // SAFETY: boucle de messages standard du fil principal.
         unsafe {
             if animating {
@@ -225,24 +260,28 @@ fn dispatch(msg: &MSG) {
 }
 
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    let point = || Point { x: (lparam.0 & 0xFFFF) as i16 as f64, y: ((lparam.0 >> 16) & 0xFFFF) as i16 as f64 };
+    let point = Point { x: (lparam.0 & 0xFFFF) as i16 as f64, y: ((lparam.0 >> 16) & 0xFFFF) as i16 as f64 };
     let handled = match msg {
-        WM_KEYDOWN if wparam.0 as u16 == VK_ESCAPE.0 => {
-            guarded(|a| {
-                a.close();
-                Ok(())
-            });
+        WM_KEYDOWN => {
+            let vk = wparam.0 as u16;
+            guarded(move |a| a.on_key(vk));
             true
         }
         WM_LBUTTONDOWN => {
-            let p = point();
-            guarded(move |a| a.on_click(p));
+            guarded(move |a| a.on_mouse_down(point));
             true
         }
         WM_MOUSEMOVE => {
-            let p = point();
-            guarded(move |a| a.on_mouse_move(p));
+            guarded(move |a| a.on_mouse_move(point));
             true
+        }
+        WM_LBUTTONUP => {
+            guarded(move |a| a.on_mouse_up());
+            true
+        }
+        WM_CAPTURECHANGED => {
+            guarded(|a| a.on_mouse_up());
+            false
         }
         // Alt+F4 ferme le hub, pas l'application
         WM_CLOSE => {
@@ -271,7 +310,7 @@ impl App {
         }
         hub_sys::autostart::set(true);
         self.layout.settings.first_run_done = true;
-        let _ = self.store.try_save(&self.layout); // échec (disque plein, fichier verrouillé) : on garde en mémoire
+        self.save();
         crate::message(
             "Bienvenue dans Hub",
             "Hub est lancé et démarrera avec Windows.\n\n\
@@ -280,6 +319,29 @@ impl App {
              Ensuite : + pour ajouter des widgets, clic droit sur un widget pour ses réglages. \
              Le démarrage automatique se coupe dans les réglages du hub.",
         );
+    }
+
+    /// Échec (disque plein, fichier verrouillé) : la disposition reste en mémoire.
+    fn save(&mut self) {
+        let _ = self.store.try_save(&self.layout);
+    }
+
+    fn now(&self) -> f64 {
+        self.t0.elapsed().as_secs_f64() * 1000.0
+    }
+
+    /// Animations permises : réglage du hub (la préférence Windows sera ajoutée avec les réglages).
+    fn animations(&self) -> bool {
+        !self.theme.reduce_motion
+    }
+
+    fn animating(&mut self) -> bool {
+        let now = self.now();
+        let mut any = self.anim.is_some() | self.bar.active(now);
+        for c in &mut self.cards {
+            any |= c.animating(now) | c.removing;
+        }
+        any
     }
 
     fn register_hotkey(&self) {
@@ -370,6 +432,18 @@ impl App {
         Ok(self.gpu.as_ref().expect("appareil graphique créé ci-dessus"))
     }
 
+    fn painter(&self) -> Option<Painter<'_>> {
+        let (s, gpu) = (self.screen.as_ref()?, self.gpu.as_ref()?);
+        Some(Painter {
+            gpu,
+            viewport: s.viewport,
+            scale: s.scale,
+            backdrop: self.backdrop.as_ref(),
+            theme: &self.theme,
+            advanced: self.layout.settings.advanced_graphics,
+        })
+    }
+
     // ---------------- écran : capture + surface ----------------
 
     fn ensure_screen(&mut self, monitor: Rect) -> Result<()> {
@@ -456,11 +530,9 @@ impl App {
         self.cancel_preview_timer();
         let monitor = monitor.unwrap_or_else(hub_sys::native::monitor_at_cursor);
         self.ensure_screen(monitor)?;
-        let Some(s) = self.screen.as_ref() else { return Ok(()) };
-        let (viewport, scale) = (s.viewport, s.scale);
-        let gpu = self.gpu.as_ref().expect("créé par ensure_screen");
-        self.cards = view::build_cards(gpu, &self.layout, viewport, scale, self.backdrop.as_ref(), &self.theme)?;
-        let animate = animate && !self.theme.reduce_motion;
+        let Some(cards) = self.painter().map(|p| p.cards(&self.layout)) else { return Ok(()) };
+        self.cards = cards?;
+        let animate = animate && self.animations();
         let end = if animate { self.cards.iter().map(|c| c.delay + 380.0).fold(OPEN_BLUR_MS, f64::max) } else { 0.0 };
         self.anim = animate.then(|| (Instant::now(), end, true));
         self.parallax = Vector::default();
@@ -472,6 +544,7 @@ impl App {
 
     pub fn close(&mut self) {
         self.cancel_preview_timer();
+        self.set_edit_mode(false);
         if !self.open.swap(false, Ordering::Relaxed) && self.screen.is_none() {
             return;
         }
@@ -481,80 +554,352 @@ impl App {
     // ---------------- dessin ----------------
 
     fn frame(&mut self) -> Result<()> {
-        let Some(s) = self.screen.as_ref() else {
+        let now = self.now();
+        self.cards.retain_mut(|c| !c.removing || c.animating(now)); // carte retirée : partie une fois effacée
+        let Some(p) = self.painter() else {
             self.anim = None;
             return Ok(());
         };
-        let Some(gpu) = self.gpu.as_ref() else { return Ok(()) };
+        let s = self.screen.as_ref().expect("vérifié par painter");
         let open = self.open.load(Ordering::Relaxed);
-        let now = self.anim.map_or(f64::MAX, |(start, _, _)| start.elapsed().as_secs_f64() * 1000.0);
+        let since_open = self.anim.map(|(start, _, _)| start.elapsed().as_secs_f64() * 1000.0);
         let (blur, dim) = levels(&self.layout.settings, 1.0);
         let animate_bg = self.anim.is_some_and(|(_, _, bg)| bg);
-        let eased =
-            |target: f64| if animate_bg { Tween::new(0.0, target, 0.0, OPEN_BLUR_MS, Easing::Quadratic).value(now) } else { target };
-        let (viewport, cards, parallax) = (s.viewport, &self.cards, self.parallax);
-        s.surface.frame(gpu, |dc| {
-            draw_background(gpu, &s.capture, viewport.width as f32, viewport.height as f32, eased(blur), eased(dim))?;
+        let eased = |target: f64| match since_open {
+            Some(t) if animate_bg => Tween::new(0.0, target, 0.0, OPEN_BLUR_MS, Easing::Quadratic).value(t),
+            _ => target,
+        };
+        let (viewport, parallax, edit) = (s.viewport, self.parallax, self.edit);
+        let (bar, enabled, hover) = (self.bar.value(now), [self.history.can_undo(), self.history.can_redo()], self.bar_hover);
+        s.surface.frame(p.gpu, |_| {
+            draw_background(p.gpu, &s.capture, viewport.width as f32, viewport.height as f32, eased(blur), eased(dim))?;
             if open {
-                for c in cards {
-                    let (opacity, dy, sc) = if now == f64::MAX { (1.0, 0.0, 1.0) } else { appear(now, c.delay, 1.0) };
-                    view::draw_card_view(dc, c, sc, Vector { x: parallax.x, y: parallax.y + dy }, opacity);
+                for c in &self.cards {
+                    let base = c.scale.value(now);
+                    let a = since_open.map_or((1.0, 0.0, 1.0), |t| {
+                        let (o, dy, sc) = appear(t, c.delay, base);
+                        (o, dy, sc / base) // le zoom d'édition est déjà dans la transformation de la carte
+                    });
+                    p.draw(c, now, a, parallax, edit)?;
                 }
-                view::draw_buttons(gpu, viewport)?;
+                draw_guides(p.gpu, viewport, &self.guides.0, &self.guides.1)?;
+                view::draw_buttons(p.gpu, viewport)?;
+                draw_edit_bar(p.gpu, viewport, bar, enabled, hover)?;
             }
             Ok(())
         })?;
-        if let Some((_, end, _)) = self.anim {
-            if now >= end {
-                self.anim = None;
-                gpu.clear_caches(); // l'image finale est affichée : les images intermédiaires du flou ne servent plus
-            }
+        let finished = self.anim.is_some_and(|(_, end, _)| since_open.unwrap_or(f64::MAX) >= end);
+        if finished {
+            p.gpu.clear_caches(); // l'image finale est affichée : les images intermédiaires du flou ne servent plus
+            self.anim = None;
         }
         Ok(())
     }
 
-    // ---------------- souris dans le hub ----------------
+    /// Redessine tout de suite si aucune animation ne s'en charge déjà.
+    fn redraw(&mut self) -> Result<()> {
+        if self.animating() {
+            Ok(())
+        } else {
+            self.frame()
+        }
+    }
+
+    // ---------------- souris et clavier dans le hub ----------------
 
     fn to_dip(&self, p: Point) -> Point {
         let scale = self.screen.as_ref().map_or(1.0, |s| s.scale as f64);
         Point { x: p.x / scale, y: p.y / scale }
     }
 
-    fn on_click(&mut self, p: Point) -> Result<()> {
+    fn viewport(&self) -> Option<Size> {
+        self.screen.as_ref().map(|s| s.viewport)
+    }
+
+    /// Point de l'écran ramené dans le repère de la carte (le zoom d'édition rapetisse la carte autour de son centre).
+    fn in_card(&self, c: &CardView, p: Point) -> Point {
+        let now = self.now();
+        let s = c.scale.value(now);
+        let (cx, cy) = (c.rect.x + c.rect.width / 2.0, c.rect.y + c.rect.height / 2.0);
+        let (ox, oy) = (c.dx.value(now) + self.parallax.x, c.dy.value(now) + self.parallax.y);
+        Point { x: cx + (p.x - cx - ox) / s, y: cy + (p.y - cy - oy) / s }
+    }
+
+    /// Carte sous la souris, la plus en avant d'abord.
+    fn card_at(&self, p: Point) -> Option<usize> {
+        (0..self.cards.len()).rev().find(|&i| {
+            let c = &self.cards[i];
+            !c.removing && c.rect.contains(self.in_card(c, p))
+        })
+    }
+
+    fn on_key(&mut self, vk: u16) -> Result<()> {
+        let ctrl = key_down(VK_CONTROL.0);
+        match vk {
+            v if v == VK_ESCAPE.0 => {
+                if self.edit {
+                    self.set_edit_mode(false);
+                    return self.redraw();
+                }
+                self.close();
+            }
+            0x45 if !ctrl => {
+                self.set_edit_mode(!self.edit); // E
+                return self.redraw();
+            }
+            0x5A if ctrl && key_down(VK_SHIFT.0) => return self.undo_redo(false), // Ctrl+Maj+Z
+            0x5A if ctrl => return self.undo_redo(true),                          // Ctrl+Z
+            0x59 if ctrl => return self.undo_redo(false),                         // Ctrl+Y
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn on_mouse_down(&mut self, p: Point) -> Result<()> {
         if !self.open.load(Ordering::Relaxed) {
             return Ok(());
         }
         let p = self.to_dip(p);
-        let Some(viewport) = self.screen.as_ref().map(|s| s.viewport) else { return Ok(()) };
-        if let Some((_, button, _)) = view::buttons(viewport).into_iter().find(|(r, _, _)| r.contains(p)) {
-            if button == Button::Close {
-                self.close();
+        let Some(viewport) = self.viewport() else { return Ok(()) };
+        if self.edit {
+            if let Some((_, action, _)) = edit_bar_layout(viewport)?.1.into_iter().find(|(r, _, _)| r.contains(p)) {
+                return match action {
+                    EditAction::Undo => self.undo_redo(true),
+                    EditAction::Redo => self.undo_redo(false),
+                    EditAction::Done => {
+                        self.set_edit_mode(false);
+                        self.redraw()
+                    }
+                };
             }
-            // shortcut: édition, ajout, modèles et réglages arrivent dans la suite de la phase 4
+        }
+        if let Some((_, button, _)) = view::buttons(viewport).into_iter().find(|(r, _, _)| r.contains(p)) {
+            match button {
+                Button::Close => self.close(),
+                Button::Edit => {
+                    self.set_edit_mode(!self.edit);
+                    return self.redraw();
+                }
+                // shortcut: ajout, modèles et réglages arrivent avec les boîtes de dialogue (suite de la phase 4)
+                _ => {}
+            }
             return Ok(());
         }
+        if self.edit {
+            for i in (0..self.cards.len()).rev() {
+                let c = &self.cards[i];
+                if c.removing {
+                    continue;
+                }
+                let local = self.in_card(c, p);
+                if remove_button_rect(c.rect).contains(local) {
+                    return self.remove(i);
+                }
+                let resize = grip_rect(c.rect).contains(local);
+                if resize || c.rect.contains(local) {
+                    self.drag = Some(Drag { id: c.id.clone(), start: p, start_rect: c.rect, resize });
+                    // SAFETY: capture de la souris par la fenêtre du hub pendant le glisser.
+                    unsafe {
+                        SetCapture(self.hwnd);
+                    }
+                    return Ok(());
+                }
+            }
+        }
         // un clic sur un widget ne ferme pas le hub ; dans le vide, si
-        if !self.cards.iter().any(|c| c.rect.contains(p)) {
+        if self.card_at(p).is_none() {
             self.close();
         }
         Ok(())
     }
 
     fn on_mouse_move(&mut self, p: Point) -> Result<()> {
-        // parallaxe très légère : hub ouvert, effets avancés et animations permises
-        if !self.open.load(Ordering::Relaxed) || self.theme.reduce_motion || !self.layout.settings.advanced_graphics {
+        if !self.open.load(Ordering::Relaxed) {
             return Ok(());
         }
         let p = self.to_dip(p);
-        let Some(viewport) = self.screen.as_ref().map(|s| s.viewport) else { return Ok(()) };
-        let next = parallax(p, viewport, 3.0);
-        if next != self.parallax {
-            self.parallax = next;
-            if self.anim.is_none() {
-                self.frame()?;
+        let Some(viewport) = self.viewport() else { return Ok(()) };
+        if self.drag.is_some() {
+            return self.drag_to(p, viewport);
+        }
+        let now = self.now();
+        let animate = self.layout.settings.advanced_graphics && self.animations();
+        // reflet sous la souris : la carte survolée s'éclaire (135 ms), les autres s'éteignent (220 ms)
+        let hovered = self.card_at(p);
+        for i in 0..self.cards.len() {
+            let local = self.in_card(&self.cards[i], p);
+            let c = &mut self.cards[i];
+            let on = Some(i) == hovered && c.glass && self.layout.settings.advanced_graphics;
+            if on {
+                c.pointer = Point { x: local.x - c.rect.x, y: local.y - c.rect.y };
+            }
+            if c.highlight.target() != if on { 1.0 } else { 0.0 } {
+                let (to, ms) = if on { (1.0, timing::HIGHLIGHT_IN_MS) } else { (0.0, timing::HIGHLIGHT_OUT_MS) };
+                c.highlight.to(to, ms, Easing::Quadratic, now, animate);
             }
         }
-        Ok(())
+        if self.edit {
+            self.bar_hover = edit_bar_layout(viewport)?.1.into_iter().find(|(r, _, _)| r.contains(p)).map(|(_, a, _)| a);
+        } else if animate {
+            // parallaxe très légère : hors édition, effets avancés et animations permises
+            self.parallax = parallax(p, viewport, 3.0);
+        }
+        self.redraw()
+    }
+
+    fn on_mouse_up(&mut self) -> Result<()> {
+        let Some(drag) = self.drag.take() else { return Ok(()) };
+        // SAFETY: fin de la capture de la souris.
+        unsafe {
+            let _ = ReleaseCapture();
+        }
+        self.guides = (Vec::new(), Vec::new());
+        let Some(viewport) = self.viewport() else { return Ok(()) };
+        let Some(i) = self.cards.iter().position(|c| c.id == drag.id) else { return Ok(()) };
+        let Some(w) = self.layout.widgets.iter_mut().find(|w| w.id == drag.id) else { return Ok(()) };
+        from_viewport(w, self.cards[i].rect, viewport);
+        let placed = view::place(w, viewport); // ramène dans l'écran si glissé en partie dehors
+        let w = w.clone();
+        if let Some(p) = self.painter() {
+            let bitmap = p.render(&w, placed)?;
+            let c = &mut self.cards[i];
+            c.rect = placed;
+            c.bitmap = bitmap;
+        }
+        self.update_overlaps();
+        self.commit();
+        self.redraw()
+    }
+
+    /// Glisser une carte (ou sa poignée) : magnétisme et guides, sauf avec Alt ou si le magnétisme est coupé.
+    fn drag_to(&mut self, p: Point, viewport: Size) -> Result<()> {
+        let Some(d) = self.drag.as_ref() else { return Ok(()) };
+        let (dx, dy) = (p.x - d.start.x, p.y - d.start.y);
+        let s = d.start_rect;
+        let proposed = if d.resize {
+            rect(s.x, s.y, (s.width + dx).max(MIN_WIDGET_SIZE_DIP), (s.height + dy).max(MIN_WIDGET_SIZE_DIP))
+        } else {
+            rect(s.x + dx, s.y + dy, s.width, s.height)
+        };
+        let resize = d.resize;
+        let id = d.id.clone();
+        let r = if self.layout.settings.snap && !key_down(VK_MENU.0) {
+            let others: Vec<Rect> = self.cards.iter().filter(|c| c.id != id && !c.removing).map(|c| c.rect).collect();
+            let res = snap_with(proposed, &others, viewport, resize, WIDGET_GAP, WIDGET_GAP, 10.0);
+            self.guides = (res.vertical_guides, res.horizontal_guides);
+            let r = res.rect;
+            if resize {
+                rect(r.x, r.y, r.width.max(MIN_WIDGET_SIZE_DIP), r.height.max(MIN_WIDGET_SIZE_DIP))
+            } else {
+                r
+            }
+        } else {
+            self.guides = (Vec::new(), Vec::new());
+            proposed
+        };
+        // le verre suit la carte : il est redessiné à sa nouvelle place (comme UpdateGlassPlacement)
+        let Some(w) = self.layout.widgets.iter().find(|w| w.id == id).cloned() else { return Ok(()) };
+        let bitmap = match self.painter() {
+            Some(p) => p.render(&w, r)?,
+            None => return Ok(()),
+        };
+        if let Some(c) = self.cards.iter_mut().find(|c| c.id == id) {
+            c.rect = r;
+            c.bitmap = bitmap;
+        }
+        self.update_overlaps();
+        self.redraw()
+    }
+
+    // ---------------- mode édition ----------------
+
+    fn set_edit_mode(&mut self, on: bool) {
+        if self.edit == on {
+            return;
+        }
+        self.edit = on;
+        let now = self.now();
+        let animations = self.animations();
+        let fade = self.layout.settings.advanced_graphics && animations;
+        if on {
+            self.parallax = Vector::default(); // en édition, rien ne bouge tout seul
+        }
+        for c in &mut self.cards {
+            c.scale.to(if on { timing::EDIT_SCALE } else { 1.0 }, timing::EDIT_MS, timing::OUT, now, animations);
+            c.outline.to(if on { 1.0 } else { 0.0 }, timing::FADE_MS, Easing::Quadratic, now, fade);
+            c.grip.to(if on { 0.66 } else { 0.0 }, timing::FADE_MS, Easing::Quadratic, now, fade);
+        }
+        self.bar.to(if on { 1.0 } else { 0.0 }, timing::FADE_MS, Easing::Quadratic, now, animations);
+        self.bar_hover = None;
+        self.guides = (Vec::new(), Vec::new());
+        self.update_overlaps();
+    }
+
+    /// Contour rouge discret quand une carte en recouvre une autre (mode édition).
+    fn update_overlaps(&mut self) {
+        let rects: Vec<(String, Rect)> = self.cards.iter().filter(|c| !c.removing).map(|c| (c.id.clone(), c.rect)).collect();
+        for c in &mut self.cards {
+            c.overlap = self.edit && rects.iter().any(|(id, r)| *id != c.id && overlaps(&c.rect, r));
+        }
+    }
+
+    /// Après chaque changement : l'état précédent devient annulable, et la disposition est enregistrée.
+    fn commit(&mut self) {
+        self.history.commit(LayoutSnapshot::capture(&self.layout.widgets));
+        self.save();
+    }
+
+    fn remove(&mut self, index: usize) -> Result<()> {
+        let now = self.now();
+        let animate = self.animations();
+        let c = &mut self.cards[index];
+        let id = c.id.clone();
+        c.removing = true;
+        // la carte rapetisse et s'efface (170 ms), puis part ; Ctrl+Z la remet
+        c.scale.to(timing::DISAPPEAR_SCALE, timing::DISAPPEAR_MS, timing::OUT, now, animate);
+        c.fade.to(0.0, timing::DISAPPEAR_MS, timing::OUT, now, animate);
+        c.highlight = Anim::new(0.0);
+        self.layout.widgets.retain(|w| w.id != id);
+        self.update_overlaps();
+        self.commit();
+        self.redraw()
+    }
+
+    /// Annuler (`true`) ou rétablir : chaque carte glisse depuis son ancienne place ; une carte retirée revient.
+    fn undo_redo(&mut self, undo: bool) -> Result<()> {
+        if !self.edit && !self.open.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        let Some(snap) = (if undo { self.history.undo() } else { self.history.redo() }) else { return Ok(()) };
+        let (added, _) = LayoutHistory::restore(&snap, &mut self.layout.widgets);
+        let order: Vec<String> = snap.ids().map(String::from).collect();
+        self.layout.widgets.sort_by_key(|w| order.iter().position(|id| *id == w.id).unwrap_or(usize::MAX));
+        let old: Vec<(String, Rect)> = self.cards.iter().filter(|c| !c.removing).map(|c| (c.id.clone(), c.rect)).collect();
+        let Some(cards) = self.painter().map(|p| p.cards(&self.layout)) else { return Ok(()) };
+        self.cards = cards?;
+        let now = self.now();
+        let animate = self.animations();
+        let edit = self.edit;
+        for c in &mut self.cards {
+            if edit {
+                c.scale = Anim::new(timing::EDIT_SCALE);
+                c.outline = Anim::new(1.0);
+                c.grip = Anim::new(0.66);
+            }
+            if let Some((_, r)) = old.iter().find(|(id, _)| *id == c.id) {
+                c.dx.from(r.x - c.rect.x, timing::GLIDE_MS, timing::OUT, now, animate);
+                c.dy.from(r.y - c.rect.y, timing::GLIDE_MS, timing::OUT, now, animate);
+            } else if added.contains(&c.id) {
+                // carte qui revient : même apparition qu'à l'ouverture
+                c.fade.from(0.0, timing::APPEAR_FADE_MS, timing::OUT, now, animate);
+                c.dy.from(timing::APPEAR_OFFSET, timing::APPEAR_MOVE_MS, timing::OUT, now, animate);
+                let to = c.scale.target();
+                c.scale.from(timing::APPEAR_SCALE * to, timing::APPEAR_MOVE_MS, timing::OUT, now, animate);
+            }
+        }
+        self.update_overlaps();
+        self.save();
+        self.redraw()
     }
 
     // ---------------- geste ----------------

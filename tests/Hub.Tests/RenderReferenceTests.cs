@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Hub.Core;
@@ -126,6 +127,33 @@ public class RenderReferenceTests
                 RenderElement(new Grid { Background = Brushes.Transparent, Children = { card } }, new Size(424, 284), name);
             }
 
+            // mode edition (WidgetHost) : contour, croix pour retirer, poignee
+            foreach (var (name, overlap) in new[] { ("edition-carte", false), ("edition-carte-chevauche", true) })
+            {
+                var host = new Grid { Width = 300, Height = 180, Margin = new Thickness(24) };
+                host.Children.Add(new Border
+                {
+                    BorderThickness = new Thickness(1.5), CornerRadius = new CornerRadius(22),
+                    BorderBrush = new SolidColorBrush(overlap ? Color.FromArgb(0xC0, 0xFF, 0x5A, 0x5A) : Color.FromArgb(0x59, 0xFF, 0xFF, 0xFF)),
+                });
+                var grip = new Border { Width = 22, Height = 22, Opacity = 0.66, Background = Brushes.Transparent, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
+                    Child = new System.Windows.Shapes.Path { Data = System.Windows.Media.Geometry.Parse("M14,4 L4,14 M14,9 L9,14"), Stroke = Brushes.White, StrokeThickness = 1.5 } };
+                host.Children.Add(grip);
+                var remove = new Border
+                {
+                    Width = 24, Height = 24, Margin = new Thickness(-9, -9, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+                    Background = new SolidColorBrush(Color.FromArgb(0xE6, 0x2A, 0x2A, 0x32)), BorderBrush = new SolidColorBrush(Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF)),
+                    BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12),
+                    Child = new System.Windows.Shapes.Path { Data = System.Windows.Media.Geometry.Parse("M8,8 L16,16 M16,8 L8,16"), Stroke = Brushes.White, StrokeThickness = 1.6 },
+                };
+                host.Children.Add(remove);
+                RenderElement(new Grid { Background = Brushes.Transparent, Children = { host } }, new Size(348, 228), name);
+            }
+
+            // barre « Mode edition » (HubWindow.BuildEditBar) avec le style de bouton de Dark.xaml
+            foreach (var (name, canUndo) in new[] { ("edition-barre", false), ("edition-barre-annuler", true) })
+                RenderElement(new Grid { Background = Brushes.Transparent, Width = 900, Height = 70, UseLayoutRounding = true, Children = { EditBar(canUndo) } }, new Size(900, 70), name); // comme HubWindow
+
             // icones : planche de toutes les icones, 10 par ligne, cases de 32 (taille 24) ou 24 (taille 16)
             foreach (var (name, size, cell) in new[] { ("icones-24", 24.0, 32.0), ("icones-16", 16.0, 24.0) })
             {
@@ -171,6 +199,48 @@ public class RenderReferenceTests
                 Save(bmp, name);
             }
         });
+    }
+
+    private static ControlTemplate FlatButton()
+    {
+        var bd = new FrameworkElementFactory(typeof(Border));
+        bd.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
+        bd.SetValue(Border.CornerRadiusProperty, new CornerRadius(7));
+        bd.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty));
+        var cp = new FrameworkElementFactory(typeof(ContentPresenter));
+        cp.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+        cp.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+        bd.AppendChild(cp);
+        return new ControlTemplate(typeof(Button)) { VisualTree = bd };
+    }
+
+    private static Border EditBar(bool canUndo)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        row.Children.Add(new TextBlock
+        {
+            Text = "Mode édition · glisse pour déplacer, coin pour redimensionner, Alt pour placer librement",
+            Foreground = Brushes.White, Opacity = 0.85, FontSize = 13, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 14, 0),
+        });
+        Button Pill(string text, bool enabled, bool primary = false) => new()
+        {
+            Content = text, Margin = new Thickness(4, 0, 0, 0), Padding = new Thickness(12, 5, 12, 5), FontSize = 13, Template = FlatButton(),
+            Foreground = primary ? new SolidColorBrush(Color.FromRgb(0x11, 0x11, 0x11)) : new SolidColorBrush(Color.FromRgb(0xAA, 0xAA, 0xAA)),
+            Background = primary ? new SolidColorBrush(Color.FromRgb(0xE6, 0xE6, 0xE6)) : Brushes.Transparent,
+            IsEnabled = enabled, Opacity = enabled ? 1 : 0.4,
+        };
+        row.Children.Add(Pill("Annuler", canUndo));
+        row.Children.Add(Pill("Rétablir", false));
+        row.Children.Add(Pill("Terminer", true, primary: true));
+        var bar = new Border
+        {
+            Child = row, Background = new SolidColorBrush(Color.FromArgb(0xE0, 0x1E, 0x1D, 0x25)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)), BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(14), Padding = new Thickness(10, 6, 6, 6),
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 16, 0, 0),
+        };
+        bar.SetValue(TextElement.FontFamilyProperty, GlassTheme.Font); // police de la fenetre du hub
+        return bar;
     }
 
     private static void RenderElement(FrameworkElement root, Size size, string name)

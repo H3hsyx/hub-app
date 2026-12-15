@@ -4,6 +4,7 @@
 
 pub mod background;
 pub mod capture;
+pub mod chrome;
 pub mod compare;
 pub mod glass;
 pub mod gpu;

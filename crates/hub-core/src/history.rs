@@ -19,6 +19,11 @@ impl LayoutSnapshot {
         LayoutSnapshot { items: widgets.to_vec() }
     }
 
+    /// Identifiants dans l'ordre de l'instantané (ordre d'empilement).
+    pub fn ids(&self) -> impl Iterator<Item = &str> {
+        self.items.iter().map(|w| w.id.as_str())
+    }
+
     pub fn same_as(&self, other: &LayoutSnapshot) -> bool {
         self.items.len() == other.items.len() && self.items.iter().zip(&other.items).all(|(a, b)| key(a) == key(b))
     }

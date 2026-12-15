@@ -102,3 +102,14 @@ pub fn draw_text(gpu: &Gpu, text: &str, style: &TextStyle, x: f64, y: f64, max_w
     }
     Ok(())
 }
+
+/// Largeur et hauteur d'un texte sur une ligne (comme la taille voulue d'un TextBlock WPF).
+pub fn measure(text: &str, style: &TextStyle) -> Result<(f64, f64)> {
+    let layout = layout(text, style, None)?;
+    // SAFETY: lecture des mesures de la mise en page créée ci-dessus.
+    unsafe {
+        let mut m = DWRITE_TEXT_METRICS::default();
+        layout.GetMetrics(&mut m)?;
+        Ok((m.widthIncludingTrailingWhitespace as f64, m.height as f64))
+    }
+}

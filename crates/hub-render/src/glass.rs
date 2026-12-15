@@ -33,7 +33,7 @@ pub(crate) fn rounded(r: Rect, radius: f64) -> D2D1_ROUNDED_RECT {
     D2D1_ROUNDED_RECT { rect: rf(r), radiusX: radius as f32, radiusY: radius as f32 }
 }
 
-fn inflate(r: Rect, dx: f64, dy: f64) -> Rect {
+pub(crate) fn inflate(r: Rect, dx: f64, dy: f64) -> Rect {
     Rect { x: r.x - dx, y: r.y - dy, width: (r.width + 2.0 * dx).max(0.0), height: (r.height + 2.0 * dy).max(0.0) }
 }
 
@@ -313,17 +313,32 @@ pub fn draw_card(gpu: &Gpu, c: &Card) -> Result<()> {
     let radius = c.theme.corner_radius(c.style).min(b.width.min(b.height) / 2.0);
     draw_body(gpu, c, radius)?;
 
-    let highlight = c.highlight * c.theme.reflections;
-    if !c.advanced || highlight <= 0.001 {
+    draw_highlight(gpu, b, c.style, c.theme, c.advanced, c.pointer, c.highlight)
+}
+
+/// Reflet sous la souris (`LiquidGlassSurface.OnRender`, partie animée) : dessiné à part, par-dessus la carte gardée en cache.
+/// `pointer` : position de la souris dans la carte ; `highlight` : 0-1 (animé à l'entrée et à la sortie).
+pub fn draw_highlight(
+    gpu: &Gpu,
+    b: Rect,
+    style: &WidgetStyle,
+    theme: &GlassTheme,
+    advanced: bool,
+    pointer: Point,
+    highlight: f64,
+) -> Result<()> {
+    let highlight = highlight * theme.reflections;
+    if !advanced || highlight <= 0.001 || b.width < 2.0 || b.height < 2.0 {
         return Ok(());
     }
+    let radius = theme.corner_radius(style).min(b.width.min(b.height) / 2.0);
     let dc = &gpu.dc;
     push_clip(gpu, b, radius, highlight as f32)?;
-    let center = Point { x: b.x + c.pointer.x.clamp(0.0, b.width), y: b.y + c.pointer.y.clamp(0.0, b.height) };
+    let center = Point { x: b.x + pointer.x.clamp(0.0, b.width), y: b.y + pointer.y.clamp(0.0, b.height) };
     // SAFETY: pinceaux valides, calque ouvert juste au-dessus.
     unsafe {
         dc.FillRectangle(&rf(b), &spot(dc, 25, center, b.width * 0.48, b.height * 0.76)?);
-        if c.style.border {
+        if style.border {
             let pen = spot(dc, 115, center, (b.width * 0.36).clamp(36.0, 145.0), (b.height * 0.43).clamp(26.0, 112.0))?;
             dc.DrawRoundedRectangle(&rounded(b, radius), &pen, 2.8, None);
         }
