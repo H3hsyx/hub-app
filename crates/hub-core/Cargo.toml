@@ -1,0 +1,18 @@
+[package]
+name = "hub-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Logique pure du Hub (profil, disposition, géométrie, mises à jour) : sans interface, entièrement testée."
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4"] }
+base64 = "0.22"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Memory"] }
+
+[dev-dependencies]
+uuid = { version = "1", features = ["v4"] }

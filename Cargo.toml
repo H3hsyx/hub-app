@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = ["crates/hub-core", "crates/hub-sys", "crates/hub-render", "crates/hub"]
+
+[workspace.package]
+version = "1.1.0"
+edition = "2021"
+rust-version = "1.85"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "unwind" # un widget qui panique ne doit pas fermer le hub (catch_unwind)
+strip = true
