@@ -1,8 +1,6 @@
 //! Hub.exe — démarrage de l'application, porté de `App.xaml.cs`.
 //!
-//! Version de développement : elle ne démarre qu'avec `--essai`. Dans ce mode elle travaille sur une copie du profil
-//! (profil local persistant), ne touche ni au démarrage avec Windows ni aux mises à jour, et s'ouvre avec Win+Alt+J :
-//! elle peut tourner à côté du hub C# sans jamais modifier les données de l'utilisateur.
+//! Le mode --essai utilise un profil et un raccourci indépendants.
 
 #![windows_subsystem = "windows"]
 
@@ -98,19 +96,23 @@ fn seed_profile(dst: &std::path::Path, sources: impl IntoIterator<Item = PathBuf
     Ok(())
 }
 
-fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    let updated = args.iter().any(|a| a == UPDATED_ARGUMENT);
-    if !args.iter().any(|a| a == "--essai") {
-        // shortcut: version de développement, retirer cette garde quand la migration sera validée (phase 7)
-        message(
-            "Hub (version Rust en développement)",
-            "Cette version n'est pas encore prête. Lance-la avec --essai pour la tester sans toucher à ton hub.",
-        );
-        return;
+fn startup(args: &[String]) -> Option<(Config, bool)> {
+    if args.iter().any(|a| a == "--essai") {
+        return Some((essai_config()?, false));
     }
-    let Some(config) = essai_config() else {
-        message("Hub • Essai", "Dossier LOCALAPPDATA introuvable. Lancement annulé.");
+    let config = Config {
+        layout_path: LayoutStore::default_path()?,
+        mutex_name: hub_sys::instance::MUTEX_NAME,
+        hotkey_override: None,
+        touches_system: true,
+    };
+    Some((config, args.iter().any(|a| a == UPDATED_ARGUMENT)))
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Some((config, updated)) = startup(&args) else {
+        message("Hub", "Dossier de profil Windows introuvable. Lancement annulé.");
         return;
     };
     // SAFETY: réglage du processus avant toute fenêtre.
@@ -146,6 +148,27 @@ fn main() {
 #[cfg(test)]
 mod profile_tests {
     use super::*;
+    #[test]
+    fn production_startup() {
+        for args in [vec![], vec![UPDATED_ARGUMENT.to_owned()]] {
+            let (cfg, updated) = startup(&args).unwrap();
+            assert!(cfg.touches_system);
+            assert_eq!(cfg.layout_path, LayoutStore::default_path().unwrap());
+            assert_eq!(cfg.mutex_name, hub_sys::instance::MUTEX_NAME);
+            assert_eq!(cfg.hotkey_override, None);
+            assert_eq!(updated, !args.is_empty());
+        }
+    }
+    #[test]
+    fn trial_is_explicit_and_isolated() {
+        for args in [vec!["--essai".into()], vec!["--essai".into(), UPDATED_ARGUMENT.into()]] {
+            let (cfg, updated) = startup(&args).unwrap();
+            assert!(!cfg.touches_system && !updated);
+            assert_ne!(cfg.layout_path, LayoutStore::default_path().unwrap());
+            assert_ne!(cfg.mutex_name, hub_sys::instance::MUTEX_NAME);
+            assert_eq!(cfg.hotkey_override, Some("Win+Alt+J"));
+        }
+    }
     #[test]
     fn essai_keeps_session_and_leaves_original_untouched() {
         let dir = std::env::temp_dir().join(format!("seed-hub-{}", std::process::id()));

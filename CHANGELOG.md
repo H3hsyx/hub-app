@@ -4,6 +4,11 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et la nu
 [Semantic Versioning](https://semver.org/lang/fr/). Le workflow de publication reprend la section de la version comme
 notes de la release, affichées par Hub au moment de proposer la mise à jour.
 
+## [1.1.1] - 2026-12-29
+
+- Correction du démarrage normal et de la relance après mise à jour. Le mode essai reste accessible séparément avec --essai.
+- Si la version 1.1.0 affiche un message de développement, fermez Hub et remplacez manuellement Hub.exe par la version 1.1.1. Conservez Hub.exe.old.
+
 ## [1.1.0] - 2026-12-29
 
 ### Modifié

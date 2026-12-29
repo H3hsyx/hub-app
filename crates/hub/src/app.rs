@@ -173,6 +173,7 @@ pub struct App {
     tip_timer: usize,
     pressed: Option<(String, Hit)>,
     main_thread: u32,
+    stable_timer: usize,
     update_timer: usize,
     pending_update: Option<hub_core::update::UpdateInfo>,
     next_ask: Option<Instant>,
@@ -343,6 +344,7 @@ pub fn run(config: Config) -> Result<()> {
         pressed: None,
         // SAFETY: identifiant du fil principal (destinataire des résultats des fils de mise à jour).
         main_thread: unsafe { GetCurrentThreadId() },
+        stable_timer: 0,
         update_timer: 0,
         pending_update: None,
         next_ask: None,
@@ -378,6 +380,10 @@ pub fn run(config: Config) -> Result<()> {
     let welcome = !app.layout.settings.first_run_done;
     if app.config.touches_system {
         app.first_run();
+        if std::env::current_exe().is_ok_and(|exe| hub_sys::rollback::in_trial(&exe)) {
+            // SAFETY: minuterie du fil principal, validée par la boucle de messages.
+            app.stable_timer = unsafe { SetTimer(None, 0, hub_sys::rollback::STABLE_AFTER.as_millis() as u32, None) };
+        }
         // vérification discrète 15 s après le démarrage, puis une fois par jour
         // SAFETY: minuterie du fil principal.
         app.update_timer = unsafe { SetTimer(None, 0, 15_000, None) };
@@ -3698,6 +3704,19 @@ impl App {
     }
 
     fn on_timer(&mut self, id: usize) -> Result<()> {
+        if id != 0 && id == self.stable_timer {
+            // SAFETY: minuterie créée sur ce fil au démarrage.
+            unsafe {
+                let _ = KillTimer(None, id);
+            }
+            self.stable_timer = 0;
+            if let Ok(exe) = std::env::current_exe() {
+                if hub_sys::rollback::in_trial(&exe) {
+                    std::thread::spawn(move || hub_sys::rollback::confirm(&exe));
+                }
+            }
+            return Ok(());
+        }
         if id != 0 && id == self.retry_timer {
             self.save();
             return Ok(());

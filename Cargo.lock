@@ -57,7 +57,7 @@ dependencies = [
 
 [[package]]
 name = "hub"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "hub-core",
  "hub-render",
@@ -68,7 +68,7 @@ dependencies = [
 
 [[package]]
 name = "hub-core"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "base64",
  "serde",
@@ -79,7 +79,7 @@ dependencies = [
 
 [[package]]
 name = "hub-render"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "hub-core",
  "hub-sys",
@@ -89,7 +89,7 @@ dependencies = [
 
 [[package]]
 name = "hub-sys"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "hub-core",
  "windows",
