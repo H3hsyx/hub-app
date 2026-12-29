@@ -47,6 +47,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0 # historique de main, pour vérifier le tag
+      - name: Le tag désigne un commit de main
+        shell: pwsh
+        run: |
+          git merge-base --is-ancestor $env:GITHUB_SHA refs/remotes/origin/main
+          if ($LASTEXITCODE) { throw "Le tag $env:TAG ($env:GITHUB_SHA) n'est pas un commit de main : rien n'est publié" }
       - name: Rust
         run: |
           rustup toolchain install stable --profile minimal
@@ -60,10 +66,10 @@ jobs:
           $cargo = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages |
             Where-Object name -eq 'hub' | Select-Object -ExpandProperty version
           if ($cargo -ne $version) { throw "Cargo.toml annonce $cargo, le tag $version" }
-          $latest = gh api "repos/$env:REPO/releases/latest" --jq .tag_name 2>$null
-          if ($LASTEXITCODE -eq 0 -and $latest) {
-            if ([version]$version -le [version]($latest.TrimStart('v'))) { throw "$version n'est pas supérieure à $latest" }
-          }
+          # la dernière release doit être lue : en cas d'échec (réseau, droits, réponse inattendue), rien n'est publié
+          $latest = gh api "repos/$env:REPO/releases/latest" --jq .tag_name
+          if ($LASTEXITCODE -or "$latest" -notmatch '^v(\d+\.\d+\.\d+)$') { throw "Dernière release illisible ($latest) : rien n'est publié" }
+          if ([version]$version -le [version]$Matches[1]) { throw "$version n'est pas supérieure à $latest" }
           "VERSION=$version" >> $env:GITHUB_ENV
 
       - name: Compilation (sans chemin local dans l'exécutable)

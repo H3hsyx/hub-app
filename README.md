@@ -132,6 +132,6 @@ vrais réglages ni au démarrage avec Windows.
 2. Ajoute la section correspondante dans `CHANGELOG.md`.
 3. Fusionne dans `main`, puis pousse le tag : `git tag v1.2.0` puis `git push origin v1.2.0`.
 
-Le workflow `Release` vérifie les tests, refuse une version qui n'est pas supérieure à la dernière publiée ou qui ne
-correspond pas au tag, compile `Hub.exe` sans chemin local, produit `Hub.exe.sha256` et `Hub-Tapo.zip`, contrôle
+Le workflow `Release` vérifie les tests, refuse un tag qui ne désigne pas un commit de `main`, une version qui ne
+correspond pas au tag ou qui n'est pas supérieure à la dernière publiée (et ne publie rien s'il ne peut pas la lire), compile `Hub.exe` sans chemin local, produit `Hub.exe.sha256` et `Hub-Tapo.zip`, contrôle
 l'empreinte, puis publie la release avec les notes du CHANGELOG.
