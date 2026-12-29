@@ -1,0 +1,2 @@
+# fixtures comparees octet par octet : jamais de conversion de fins de ligne
+crates/**/fixtures/* -text
